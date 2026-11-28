@@ -5,15 +5,15 @@ param(
 	[Parameter(Mandatory)] [string]$NewedaxZip,   # edax-4.5.5-newedax.<n>-64.zip
 	# what the releases say (gh release view <tag> --json assets: the digest and the size; git ls-remote: the commit of the
 	# tag; the size of bin\data\eval.dat in the ZIP)
-	[string]$NikqueName = "v4.5.5-nikque.34",
-	[string]$NikqueSha = "cc566b706479ec944fe53ef26dcfee02085406f66d6de60b07f3eea3d2fb20e5",
-	[long]$NikqueSize = 18957325,
-	[string]$NikqueCommit = "4d16210cc91bb99fddaa372dceef8e2ca8990bfc",
+	[string]$NikqueName = "v4.5.5-nikque.35",
+	[string]$NikqueSha = "82051ce13f896d45543d4a601b374f35d5b7a83663cbb9c8fa39bad3f96d16ff",
+	[long]$NikqueSize = 18908010,
+	[string]$NikqueCommit = "2370494c98aa04470c5b7e5170a01ff6fa3b0f2f",
 	[long]$NikqueEvalSize = 13952436,
-	[string]$NewedaxName = "v4.5.5-heath.21",
-	[string]$NewedaxSha = "431864de876751aff854b77cb8649b6686ae30a94203aafc4e8e3b7080f5ab47",
-	[long]$NewedaxSize = 68793264,
-	[string]$NewedaxCommit = "87560a37e2a3aef4f9d58303b2aeec39b8f7ccc9",
+	[string]$NewedaxName = "v4.5.5-heath.22",
+	[string]$NewedaxSha = "03878a796a88f61929b12b73a6057bc72d3ea27fb58acaa8459ae456537318b9",
+	[long]$NewedaxSize = 68797003,
+	[string]$NewedaxCommit = "4931e14b17288457a4c1104674e1afc637121ae8",
 	[long]$NewedaxEvalSize = 107612578,
 	[string]$Out = "D:\nikque-gui\dist",
 	[string]$Eng = ""   # the new empty folder the ZIPs are unpacked in (default: $Out\engines-<version>)
@@ -79,7 +79,7 @@ New-Item -ItemType Directory $Eng | Out-Null
 foreach ($k in $Engines.Keys) {
 	$en = $Engines[$k]
 	$z = Get-Item $en.Zip
-	# the ZIP is of the version named (edax-4.5.5-heath.21-64.zip for v4.5.5-heath.21): the values below are of that release
+	# the ZIP is of the version named (edax-4.5.5-heath.22-64.zip for v4.5.5-heath.22): the values below are of that release
 	$ver = $en.Tag -replace '^v', ''
 	if ($z.Name -notmatch ('^edax-' + [regex]::Escape($ver) + '(?:-\d+)?\.zip$')) { throw "$($z.Name) is not the ZIP of $($en.Tag) (give -${k}Name and the values of its release)" }
 	$h = (Get-FileHash -Algorithm SHA256 $z.FullName).Hash.ToLower()
