@@ -35,14 +35,14 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: Nikque/edax-reversi-AVX
-          ref: v4.5.5-nikque.35
+          ref: v4.5.5-nikque.36
           path: nk
 
       - name: The source of newedax (the tag of its release)
         uses: actions/checkout@v4
         with:
           repository: Nikque/Heath
-          ref: v4.5.5-heath.22
+          ref: v4.5.5-heath.23
           path: ne
 
       - name: Boost 1.92 (headers, for newedax)
@@ -65,13 +65,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v4.5.5-nikque.35 -R Nikque/edax-reversi-AVX -p 'edax-4.5.5-nikque.35.zip' -D dl
-          gh release download v4.5.5-heath.22 -R Nikque/Heath -p 'edax-4.5.5-heath.22-64.zip' -D dl
+          gh release download v4.5.5-nikque.36 -R Nikque/edax-reversi-AVX -p 'edax-4.5.5-nikque.36.zip' -D dl
+          gh release download v4.5.5-heath.23 -R Nikque/Heath -p 'edax-4.5.5-heath.23-64.zip' -D dl
 
       - name: Train and verify native PGO engines
         run: |
           test "$(uname -m)" = "${{ matrix.cpu }}"
-          BOOST_DIR="$PWD/boost/boost_1_92_0" bash tools/make_dist_mac.sh --train dl/edax-4.5.5-nikque.35.zip dl/edax-4.5.5-heath.22-64.zip ne nk pgo
+          BOOST_DIR="$PWD/boost/boost_1_92_0" bash tools/make_dist_mac.sh --train dl/edax-4.5.5-nikque.36.zip dl/edax-4.5.5-heath.23-64.zip ne nk pgo
 
       - name: Keep native PGO engines and evidence
         uses: actions/upload-artifact@v4
@@ -99,8 +99,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v4.5.5-nikque.35 -R Nikque/edax-reversi-AVX -p 'edax-4.5.5-nikque.35.zip' -D dl
-          gh release download v4.5.5-heath.22 -R Nikque/Heath -p 'edax-4.5.5-heath.22-64.zip' -D dl
+          gh release download v4.5.5-nikque.36 -R Nikque/edax-reversi-AVX -p 'edax-4.5.5-nikque.36.zip' -D dl
+          gh release download v4.5.5-heath.23 -R Nikque/Heath -p 'edax-4.5.5-heath.23-64.zip' -D dl
 
       - name: Get both native PGO builds
         uses: actions/download-artifact@v4
@@ -110,7 +110,7 @@ jobs:
           path: pgo
 
       - name: The distribution
-        run: PGO_MAC_DIR="$PWD/pgo" bash tools/make_dist_mac.sh "build/nikque GUI.app" dl/edax-4.5.5-nikque.35.zip dl/edax-4.5.5-heath.22-64.zip
+        run: PGO_MAC_DIR="$PWD/pgo" bash tools/make_dist_mac.sh "build/nikque GUI.app" dl/edax-4.5.5-nikque.36.zip dl/edax-4.5.5-heath.23-64.zip
 
       - name: Run the distribution with a script
         run: |
