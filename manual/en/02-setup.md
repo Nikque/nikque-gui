@@ -14,7 +14,7 @@ Contents of the folder:
 | `nikque-gui.exe` | the GUI |
 | `config.ini` | settings ([11. Settings](11-settings.md)) |
 | `lang\*.txt` | the words of the screen (Japanese, English, Simplified and Traditional Chinese) |
-| `engines\nikque` | Edax v4.5.5-nikque.36, C version |
+| `engines\nikque` | Edax v4.5.5-nikque.37, C version |
 | `engines\newedax` | Heath (formerly newedax): heath.24, C++ version (the 64-slot build) |
 | `readme.txt` | short notes |
 
@@ -52,7 +52,7 @@ The folder has the same contents as the Windows version: `config.ini`, `lang` an
   - `mEdax-x64-modern` (Intel)
   - `data/eval.dat`
 - `engines/newedax` also contains `eval.dat.tilt`, `eval.dat.nn`, `eval.dat.nnlo` and `eval.dat.mpc` next to `data/eval.dat`. heath.24 uses them for its evaluation and search.
-- The nikque engine is built for this distribution from the source of the v4.5.5-nikque.36 tag, with profile-guided optimization (PGO; see `engines/nikque/SOURCE.txt`). It is a different file from the Mac programs in the release ZIP of nikque.36.
+- The nikque engine is built for this distribution from the source of the v4.5.5-nikque.37 tag, with profile-guided optimization (PGO; see `engines/nikque/SOURCE.txt`). It is a different file from the Mac programs in the release ZIP of nikque.37.
 - The Heath engine is built for this distribution from the source of the heath.24 tag (64 slots), with PGO (see `engines/newedax/SOURCE.txt`). This is because the heath.24 release has no engine for macOS.
 - Paths use `/` as the separator. Paths in `config.ini` (`dir=` and others) are also written in the Mac form (for example `/Users/name/books/book.dat`).
 - Keys: use Command (⌘) where Windows uses Ctrl. For example, Command+C copies the game.
@@ -86,8 +86,8 @@ The folder has the same contents as the Windows version: `config.ini`, `lang` an
   - `lEdax-x86-64` (other x64 CPUs)
   - `data/eval.dat`
 - `engines/newedax` also contains `eval.dat.tilt`, `eval.dat.nn`, `eval.dat.nnlo` and `eval.dat.mpc` next to `data/eval.dat`. heath.24 uses them for its evaluation and search.
-- The engines are built for this distribution from the sources of their tags, with PGO (see `engines/*/SOURCE.txt`). The tags are v4.5.5-nikque.36, and heath.24 with 64 slots.
-- The Linux programs in the release ZIP of nikque.36 are for Ubuntu 24.04 or later. The heath.24 release has no engine for Linux.
+- The engines are built for this distribution from the sources of their tags, with PGO (see `engines/*/SOURCE.txt`). The tags are v4.5.5-nikque.37, and heath.24 with 64 slots.
+- The Linux programs in the release ZIP of nikque.37 are for Ubuntu 24.04 or later. The heath.24 release has no engine for Linux.
 - Paths use `/` as the separator. Paths in `config.ini` (`dir=` and others) are also written in the Linux form (for example `/home/name/books/book.dat`).
 - A file whose name contains a space cannot be passed to the engine directly. The GUI then passes it through a temporary folder, and the log says so.
 - If you move the folder, move `nikque-gui`, `config.ini`, `lang` and `engines` together.
@@ -128,7 +128,7 @@ The first four are not in the menus either.
 
 Other notes:
 
-- Both engines are in the app. They are built for arm64-v8a for this distribution from the sources of the v4.5.5-nikque.36 and heath.24 tags, with PGO.
+- Both engines are in the app. They are built for arm64-v8a for this distribution from the sources of the v4.5.5-nikque.37 and heath.24 tags, with PGO.
 - They are different files from `aEdax-arm64-v8a` in the release ZIPs.
 - The engines run as separate programs.
 - With heath.20, Heath uses about 160 to 275 MB of memory for each engine. heath.24 also loads about 115 MB of evaluation files.

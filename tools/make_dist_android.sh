@@ -16,10 +16,10 @@ NZIP=$(realpath "$1") EZIP=$(realpath "$2") NESRC=$(cd "$3" && pwd) NKSRC=$(cd "
 [ -d "${BOOST_DIR:-}/boost" ] || { echo "BOOST_DIR: the folder of Boost 1.92 (its headers) for newedax"; exit 1; }
 [ -x "${ANDROID_NDK:-}/ndk-build" ] || { echo "ANDROID_NDK: the folder of the NDK"; exit 1; }
 [ -f "${NG_KEYSTORE:-}" ] || { echo "NG_KEYSTORE: the keystore the release APK is signed with"; exit 1; }
-NIKQUE_TAG=v4.5.5-nikque.36
+NIKQUE_TAG=v4.5.5-nikque.37
 NIKQUE_WEIGHT_SHA=f8b2299612d9fa4414157e70e932636e33111c2602d0c2fc382a7d90ef21b792
 NIKQUE_LICENSE_SHA=0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b
-NIKQUE_COMMIT=05e04ed80a6e10d35f44bd15ea2911b5ff58c941
+NIKQUE_COMMIT=214ca0d699da03136778f3b3942d5bc53a9b20d3
 NIKQUE_EVAL=13952436
 NEWEDAX_TAG=v4.5.5-heath.24
 NEWEDAX_WEIGHT_SHA=32ff6adfb4f3198aa149d688ada39b7d626fe6de46b3961e65b666d5144a5eb7

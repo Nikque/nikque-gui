@@ -14,7 +14,7 @@
 | `nikque-gui.exe` | GUI |
 | `config.ini` | 設定（[11. 設定](11-settings.md)） |
 | `lang\*.txt` | 画面の言葉（日本語・English・简体中文・繁體中文） |
-| `engines\nikque` | C 版の Edax v4.5.5-nikque.36 |
+| `engines\nikque` | C 版の Edax v4.5.5-nikque.37 |
 | `engines\newedax` | Heath（旧名 newedax）の heath.24（C++ 版、64 枠の版） |
 | `readme.txt` | 短い説明 |
 
@@ -52,7 +52,7 @@
   - `mEdax-x64-modern`（Intel）
   - `data/eval.dat`
 - `engines/newedax` には、`data/eval.dat` の隣に、`eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` もあります。heath.24 が評価と探索に使うファイルです。
-- nikque 系のエンジンは、v4.5.5-nikque.36 のタグのソースから、この配布版のために PGO 付きでビルドしたものです（`engines/nikque/SOURCE.txt`）。nikque.36 の Release の ZIP にある Mac 用とは、別のファイルです。
+- nikque 系のエンジンは、v4.5.5-nikque.37 のタグのソースから、この配布版のために PGO 付きでビルドしたものです（`engines/nikque/SOURCE.txt`）。nikque.37 の Release の ZIP にある Mac 用とは、別のファイルです。
 - Heath 系のエンジンは、heath.24 のタグのソース（64 枠）から、この配布版のために PGO 付きでビルドしたものです（`engines/newedax/SOURCE.txt`）。heath.24 の Release に、Mac 用が無いためです。
 - ファイルの場所は `/` で区切ります。`config.ini` の `dir=` などに書く場所も、Mac の書き方で書きます（例：`/Users/名前/books/book.dat`）。
 - キー操作では、Windows の Ctrl の代わりに Command（⌘）を使います。例えば、Command+C で棋譜をコピーします。
@@ -86,8 +86,8 @@
   - `lEdax-x86-64`（その他の x64）
   - `data/eval.dat`
 - `engines/newedax` には、`data/eval.dat` の隣に、`eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` もあります。heath.24 が評価と探索に使うファイルです。
-- エンジンは、タグのソースから、この配布版のために PGO 付きでビルドしたものです（`engines/*/SOURCE.txt`）。使ったタグは、v4.5.5-nikque.36 と、heath.24 の 64 枠です。
-- nikque.36 の Release の ZIP にある Linux 用は、Ubuntu 24.04 以上向けです。heath.24 の Release には、Linux 用がありません。
+- エンジンは、タグのソースから、この配布版のために PGO 付きでビルドしたものです（`engines/*/SOURCE.txt`）。使ったタグは、v4.5.5-nikque.37 と、heath.24 の 64 枠です。
+- nikque.37 の Release の ZIP にある Linux 用は、Ubuntu 24.04 以上向けです。heath.24 の Release には、Linux 用がありません。
 - ファイルの場所は `/` で区切ります。`config.ini` の `dir=` などに書く場所も、Linux の書き方で書きます（例：`/home/名前/books/book.dat`）。
 - 空白を含む名前のファイルは、エンジンに直接渡せません。そのときは、GUI が一時フォルダを通して渡します。ログにもそう出ます。
 - フォルダを移すときは、`nikque-gui`・`config.ini`・`lang`・`engines` をいっしょに移してください。
@@ -128,7 +128,7 @@
 
 そのほか：
 
-- エンジンは両方とも入っています。v4.5.5-nikque.36 と heath.24 のタグのソースから、この配布版のために arm64-v8a 用を PGO 付きでビルドしたものです。
+- エンジンは両方とも入っています。v4.5.5-nikque.37 と heath.24 のタグのソースから、この配布版のために arm64-v8a 用を PGO 付きでビルドしたものです。
 - Release の ZIP にある `aEdax-arm64-v8a` とは、別のファイルです。
 - エンジンは別のプログラムとして動きます。
 - Heath は、heath.20 で、エンジン 1 つで約 160〜275 MB のメモリを使います。heath.24 は、さらに約 115 MB の評価のファイルを読み込みます。

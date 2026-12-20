@@ -5,10 +5,10 @@ param(
 	[Parameter(Mandatory)] [string]$NewedaxZip,   # edax-4.5.5-newedax.<n>-64.zip
 	# what the releases say (gh release view <tag> --json assets: the digest and the size; git ls-remote: the commit of the
 	# tag; the sizes of bin\data\eval.dat and, for Heath, of the four files next to it in the ZIP)
-	[string]$NikqueName = "v4.5.5-nikque.36",
-	[string]$NikqueSha = "c2d7727c83662f36a3e7a831af63b7c093ad10a7a2101087ea7c6fcc6fe316e4",
-	[long]$NikqueSize = 18912148,
-	[string]$NikqueCommit = "05e04ed80a6e10d35f44bd15ea2911b5ff58c941",
+	[string]$NikqueName = "v4.5.5-nikque.37",
+	[string]$NikqueSha = "9c6b296459585a687acc2c4211dce15313d339bc2bc4742e9e6612b9f3e4bbc5",
+	[long]$NikqueSize = 17679583,
+	[string]$NikqueCommit = "214ca0d699da03136778f3b3942d5bc53a9b20d3",
 	[long]$NikqueEvalSize = 13952436,
 	[string]$NewedaxName = "v4.5.5-heath.24",
 	[string]$NewedaxSha = "f0e0f5045f4e3314754b0c214a5c77ca6f7938e802e2b9ce8e3431ff53a7abfe",

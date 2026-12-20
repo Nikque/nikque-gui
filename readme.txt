@@ -36,7 +36,7 @@ GUI は MIT ライセンスです。エンジン（Edax nikque・Heath）は GPL
   使えるのは対局・解析・棋譜までです。book の学習・棋譜リスト・スクリプト・ファイルを選ぶ機能はありません
   （説明書の「2. 置き方と起動」）。
 - エンジンが付いています。
-    engines\nikque   C 版の Edax v4.5.5-nikque.36
+    engines\nikque   C 版の Edax v4.5.5-nikque.37
     engines\newedax  Heath の heath.24 の 64 枠の版
   どちらにも wEdax-x86-64-v4.exe・-v3.exe・wEdax-x86-64.exe と data\eval.dat があります。
   engines\newedax の data には、eval.dat.tilt・eval.dat.nn・eval.dat.nnlo・eval.dat.mpc もあります。
@@ -268,7 +268,7 @@ The GUI is under the MIT License. The engines (Edax nikque, Heath) are GPL and r
   Android 10 or later. It covers games, analysis and game records only. It has no book learning, game lists,
   scripts or file commands (manual, "2. Setting up").
 - The engines are included:
-    engines\nikque   Edax v4.5.5-nikque.36 (C version)
+    engines\nikque   Edax v4.5.5-nikque.37 (C version)
     engines\newedax  Heath, the 64-slot build of heath.24
   Each has wEdax-x86-64-v4.exe, -v3.exe, wEdax-x86-64.exe and data\eval.dat.
   The data folder of engines\newedax also has eval.dat.tilt, eval.dat.nn, eval.dat.nnlo and eval.dat.mpc.
@@ -438,7 +438,7 @@ GUI 为 MIT 许可。引擎（Edax nikque、Heath）为 GPL，作为独立程序
   引擎为 lEdax-x86-64-v4、-v3、lEdax-x86-64（说明书「2.」）。
 - 另有 Android 版（nikque-gui-0.4.14-android.apk，试用版，Android 10 以上的 arm64 设备）。可对局、分析、保存棋谱；
   没有 book 学习、棋谱列表、脚本和选择文件的功能（说明书「2.」）。
-- 附带引擎：engines\nikque 为 C 版 Edax v4.5.5-nikque.36，engines\newedax 为 Heath 的 heath.24 的 64 槽版
+- 附带引擎：engines\nikque 为 C 版 Edax v4.5.5-nikque.37，engines\newedax 为 Heath 的 heath.24 的 64 槽版
   （各含 wEdax-x86-64-v4.exe、-v3.exe、wEdax-x86-64.exe 与 data\eval.dat；engines\newedax 的 data 中还有 eval.dat.tilt、.nn、.nnlo、.mpc）。0.2.0 以前的 config.ini（[nikque18]）也可直接读取。
 - heath.24 的 eval.dat（约 108 MB）及其旁边的 4 个文件（eval.dat.tilt、.nn、.nnlo、.mpc）须使用与引擎同一版本的发布包中的文件。
   heath.24 的 eval.dat 是新文件，与 heath.23 以前的 eval.dat 不同。没有这 4 个文件时，引擎仍会运行，但评估不是 heath.24 的评估。
@@ -497,7 +497,7 @@ GUI 為 MIT 授權。引擎（Edax nikque、Heath）為 GPL，作為獨立程式
   引擎為 lEdax-x86-64-v4、-v3、lEdax-x86-64（說明書「2.」）。
 - 另有 Android 版（nikque-gui-0.4.14-android.apk，試用版，Android 10 以上的 arm64 裝置）。可對局、分析、保存棋譜；
   沒有 book 學習、棋譜列表、腳本和選擇檔案的功能（說明書「2.」）。
-- 附帶引擎：engines\nikque 為 C 版 Edax v4.5.5-nikque.36，engines\newedax 為 Heath 的 heath.24 的 64 槽版
+- 附帶引擎：engines\nikque 為 C 版 Edax v4.5.5-nikque.37，engines\newedax 為 Heath 的 heath.24 的 64 槽版
   （各含 wEdax-x86-64-v4.exe、-v3.exe、wEdax-x86-64.exe 與 data\eval.dat；engines\newedax 的 data 中還有 eval.dat.tilt、.nn、.nnlo、.mpc）。0.2.0 以前的 config.ini（[nikque18]）也可直接讀取。
 - heath.24 的 eval.dat（約 108 MB）及其旁邊的 4 個檔案（eval.dat.tilt、.nn、.nnlo、.mpc）須使用與引擎同一版本的發佈套件中的檔案。
   heath.24 的 eval.dat 是新檔案，與 heath.23 以前的 eval.dat 不同。沒有這 4 個檔案時，引擎仍會執行，但評估不是 heath.24 的評估。
