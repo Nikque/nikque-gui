@@ -10,10 +10,10 @@ param(
 	[long]$NikqueSize = 17679583,
 	[string]$NikqueCommit = "214ca0d699da03136778f3b3942d5bc53a9b20d3",
 	[long]$NikqueEvalSize = 13952436,
-	[string]$NewedaxName = "v4.5.5-heath.24",
-	[string]$NewedaxSha = "f0e0f5045f4e3314754b0c214a5c77ca6f7938e802e2b9ce8e3431ff53a7abfe",
-	[long]$NewedaxSize = 111263312,
-	[string]$NewedaxCommit = "d6df8398933f5d57f85c4c6127ee75f39dfdfaaa",
+	[string]$NewedaxName = "v4.5.5-heath.25",
+	[string]$NewedaxSha = "TODO_HEATH25_SHA",
+	[long]$NewedaxSize = "TODO_HEATH25_SIZE",
+	[string]$NewedaxCommit = "TODO_HEATH25_COMMIT",
 	[long]$NewedaxEvalSize = 107612578,
 	[long]$NewedaxTiltSize = 688572,
 	[long]$NewedaxNnSize = 56698316,
@@ -88,7 +88,7 @@ New-Item -ItemType Directory $Eng | Out-Null
 foreach ($k in $Engines.Keys) {
 	$en = $Engines[$k]
 	$z = Get-Item $en.Zip
-	# the ZIP is of the version named (edax-4.5.5-heath.24-64.zip for v4.5.5-heath.24): the values below are of that release
+	# the ZIP is of the version named (edax-4.5.5-heath.25-64.zip for v4.5.5-heath.25): the values below are of that release
 	$ver = $en.Tag -replace '^v', ''
 	if ($z.Name -notmatch ('^edax-' + [regex]::Escape($ver) + '(?:-\d+)?\.zip$')) { throw "$($z.Name) is not the ZIP of $($en.Tag) (give -${k}Name and the values of its release)" }
 	$h = (Get-FileHash -Algorithm SHA256 $z.FullName).Hash.ToLower()

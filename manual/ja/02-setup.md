@@ -4,7 +4,7 @@
 
 ## 置き方
 
-1. 配布の ZIP（`nikque-gui-0.4.14.zip`）を好きな場所に展開します。インストールは要りません。
+1. 配布の ZIP（`nikque-gui-0.4.15.zip`）を好きな場所に展開します。インストールは要りません。
 2. `nikque-gui.exe` を起動します。
 
 フォルダの中身：
@@ -15,7 +15,7 @@
 | `config.ini` | 設定（[11. 設定](11-settings.md)） |
 | `lang\*.txt` | 画面の言葉（日本語・English・简体中文・繁體中文） |
 | `engines\nikque` | C 版の Edax v4.5.5-nikque.37 |
-| `engines\newedax` | Heath（旧名 newedax）の heath.24（C++ 版、64 枠の版） |
+| `engines\newedax` | Heath（旧名 newedax）の heath.25（C++ 版、64 枠の版） |
 | `readme.txt` | 短い説明 |
 
 - どちらのエンジンのフォルダにも、次のファイルがあります。
@@ -23,12 +23,12 @@
   - `wEdax-x86-64-v3.exe`（AVX2）
   - `wEdax-x86-64.exe`（その他の x64）
   - `data\eval.dat`
-- `engines\newedax` には、`data\eval.dat` の隣に、`eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` もあります。heath.24 が評価と探索に使うファイルです。
+- `engines\newedax` には、`data\eval.dat` の隣に、`eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` もあります。heath.25 が評価と探索に使うファイルです。
 - 0.2.0 までの `config.ini`（系列の名前が `[nikque18]`）も、そのまま読めます。読み込むと `[nikque]` に直して保存します。
 
 ## Mac（試しの版）
 
-0.4.3 から、Mac 版（`nikque-gui-0.4.14-mac.zip`）があります。
+0.4.3 から、Mac 版（`nikque-gui-0.4.15-mac.zip`）があります。
 
 - macOS 13 以上の Mac で動きます。Apple シリコンと Intel のどちらでも動きます。
 - まだ試しの版です。動きのおかしい所があれば知らせてください。
@@ -37,10 +37,10 @@
 2. 初めに一度だけ、「ターミナル」で次のコマンドを実行します。署名していないアプリなので、そのままでは macOS に止められるためです。
 
    ```
-   xattr -dr com.apple.quarantine ~/Downloads/nikque-gui-0.4.14-mac
+   xattr -dr com.apple.quarantine ~/Downloads/nikque-gui-0.4.15-mac
    ```
 
-   `~/Downloads/nikque-gui-0.4.14-mac` は、展開したフォルダの場所に替えてください。
+   `~/Downloads/nikque-gui-0.4.15-mac` は、展開したフォルダの場所に替えてください。
 
    これで、フォルダの中のアプリとエンジンがすべて開けるようになります。
 3. `nikque GUI.app` を開きます。
@@ -51,9 +51,9 @@
   - `mEdax-arm64`（Apple シリコン）
   - `mEdax-x64-modern`（Intel）
   - `data/eval.dat`
-- `engines/newedax` には、`data/eval.dat` の隣に、`eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` もあります。heath.24 が評価と探索に使うファイルです。
+- `engines/newedax` には、`data/eval.dat` の隣に、`eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` もあります。heath.25 が評価と探索に使うファイルです。
 - nikque 系のエンジンは、v4.5.5-nikque.37 のタグのソースから、この配布版のために PGO 付きでビルドしたものです（`engines/nikque/SOURCE.txt`）。nikque.37 の Release の ZIP にある Mac 用とは、別のファイルです。
-- Heath 系のエンジンは、heath.24 のタグのソース（64 枠）から、この配布版のために PGO 付きでビルドしたものです（`engines/newedax/SOURCE.txt`）。heath.24 の Release に、Mac 用が無いためです。
+- Heath 系のエンジンは、heath.25 のタグのソース（64 枠）から、この配布版のために PGO 付きでビルドしたものです（`engines/newedax/SOURCE.txt`）。heath.25 の Release に、Mac 用が無いためです。
 - ファイルの場所は `/` で区切ります。`config.ini` の `dir=` などに書く場所も、Mac の書き方で書きます（例：`/Users/名前/books/book.dat`）。
 - キー操作では、Windows の Ctrl の代わりに Command（⌘）を使います。例えば、Command+C で棋譜をコピーします。
 - 右クリックは、トラックパッドの 2 本指のクリックか、control を押しながらのクリックです。
@@ -62,7 +62,7 @@
 
 ## Linux（試しの版）
 
-0.4.4 から、Linux 版（`nikque-gui-0.4.14-linux.tar.gz`）があります。
+0.4.4 から、Linux 版（`nikque-gui-0.4.15-linux.tar.gz`）があります。
 
 - x86-64 の Ubuntu 22.04 以上で動きます。同じころ以降のほかのディストリビューションでも動く見込みです。
 - 画面の部品は GTK 3 です。
@@ -71,7 +71,7 @@
 1. 好きな場所に展開します。
 
    ```
-   tar -xzf nikque-gui-0.4.14-linux.tar.gz
+   tar -xzf nikque-gui-0.4.15-linux.tar.gz
    ```
 
 2. 中の `nikque-gui` を起動します。ファイルマネージャーから開くか、端末で `./nikque-gui` を実行します。
@@ -85,16 +85,16 @@
   - `lEdax-x86-64-v3`（AVX2）
   - `lEdax-x86-64`（その他の x64）
   - `data/eval.dat`
-- `engines/newedax` には、`data/eval.dat` の隣に、`eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` もあります。heath.24 が評価と探索に使うファイルです。
-- エンジンは、タグのソースから、この配布版のために PGO 付きでビルドしたものです（`engines/*/SOURCE.txt`）。使ったタグは、v4.5.5-nikque.37 と、heath.24 の 64 枠です。
-- nikque.37 の Release の ZIP にある Linux 用は、Ubuntu 24.04 以上向けです。heath.24 の Release には、Linux 用がありません。
+- `engines/newedax` には、`data/eval.dat` の隣に、`eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` もあります。heath.25 が評価と探索に使うファイルです。
+- エンジンは、タグのソースから、この配布版のために PGO 付きでビルドしたものです（`engines/*/SOURCE.txt`）。使ったタグは、v4.5.5-nikque.37 と、heath.25 の 64 枠です。
+- nikque.37 の Release の ZIP にある Linux 用は、Ubuntu 24.04 以上向けです。heath.25 の Release には、Linux 用がありません。
 - ファイルの場所は `/` で区切ります。`config.ini` の `dir=` などに書く場所も、Linux の書き方で書きます（例：`/home/名前/books/book.dat`）。
 - 空白を含む名前のファイルは、エンジンに直接渡せません。そのときは、GUI が一時フォルダを通して渡します。ログにもそう出ます。
 - フォルダを移すときは、`nikque-gui`・`config.ini`・`lang`・`engines` をいっしょに移してください。
 
 ## Android（試しの版）
 
-0.4.4 から、Android 版（`nikque-gui-0.4.14-android.apk`）があります。
+0.4.4 から、Android 版（`nikque-gui-0.4.15-android.apk`）があります。
 
 - Android 10 以上の、arm64 の端末向けです。今のほとんどの電話とタブレットが、arm64 の端末です。
 - まだ試しの版です。エミュレーターで動きを確かめただけで、実機ではまだ確かめていません。
@@ -128,10 +128,10 @@
 
 そのほか：
 
-- エンジンは両方とも入っています。v4.5.5-nikque.37 と heath.24 のタグのソースから、この配布版のために arm64-v8a 用を PGO 付きでビルドしたものです。
+- エンジンは両方とも入っています。v4.5.5-nikque.37 と heath.25 のタグのソースから、この配布版のために arm64-v8a 用を PGO 付きでビルドしたものです。
 - Release の ZIP にある `aEdax-arm64-v8a` とは、別のファイルです。
 - エンジンは別のプログラムとして動きます。
-- Heath は、heath.20 で、エンジン 1 つで約 160〜275 MB のメモリを使います。heath.24 は、さらに約 115 MB の評価のファイルを読み込みます。
+- Heath は、heath.20 で、エンジン 1 つで約 160〜275 MB のメモリを使います。heath.24 からは、さらに約 115 MB の評価のファイルを読み込みます。
 - メモリの少ない端末では、「エンジン」→「nikque 系」に切り替えると軽くなります。
 - 別のアプリに切り替えている間も、エンジンが考え続けることがあります。使い終わったら、「戻る」で終了してください。
 - APK は試し用の鍵で署名しています。次の版を上書きインストールできないとき（鍵が違うと表示されるとき）は、一度アンインストールしてからインストールしてください。
@@ -143,13 +143,13 @@
 
 - 初めて起動したときは Heath 系です。0.4.0 までは nikque 系でした。
 - 選んだ系列は `config.ini` に保存され、次の起動でも使われます。
-- どちらも同じ book の解析のコマンドを持ちます。Heath の heath.24 は、中盤の Leaf の評価値を 1 石直してから比べるので、nikque と結果が変わることがあります。エンジンの実行ファイルの隣の `config.ini` に `book-leaf-parity = off` と書くと、直さずに比べます。
-- heath.23 までや nikque で作った book を heath.24 で使い始めるときは、「学習」→「評価値を再計算する（book negamax）」を 1 度実行してください。局面と Link の評価値が、heath.24 の比べ方にそろいます。
+- どちらも同じ book の解析のコマンドを持ちます。Heath は、heath.24 から、中盤の Leaf の評価値を 1 石直してから比べるので、nikque と結果が変わることがあります。エンジンの実行ファイルの隣の `config.ini` に `book-leaf-parity = off` と書くと、直さずに比べます。
+- heath.23 までや nikque で作った book を heath.24 以降で使い始めるときは、「学習」→「評価値を再計算する（book negamax）」を 1 度実行してください。局面と Link の評価値が、heath.24 からの比べ方にそろいます。
 - Heath は、newedax.13 から、新しく学習し直した評価関数（64 枠）を使います。その `eval.dat` は約 108 MB です。nikque の `eval.dat` とは別のものです。
-- heath.24 は、`eval.dat` と同じ場所にある `eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` も読みます。
+- Heath は、heath.24 から、`eval.dat` と同じ場所にある `eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` も読みます。
 - Heath の `eval.dat` とこの 4 つのファイルは、エンジンと同じ版の配布の ZIP に入っているものを使ってください。
-  - heath.24 の `eval.dat` は新しいファイルです。大きさは同じですが、heath.23 までの `eval.dat` とは違います。
-  - 4 つのファイルが無いと、エンジンは動きますが、評価が heath.24 のものになりません。このときは、メッセージは出ません。
+  - heath.24 からの `eval.dat` は新しいファイルです。大きさは同じですが、heath.23 までの `eval.dat` とは違います。
+  - 4 つのファイルが無いと、エンジンは動きますが、評価が heath.25 のものになりません。このときは、メッセージは出ません。
   - 4 つのファイルを残したまま `eval.dat` だけを別のものに替えると、エンジンは起動しません。
   - `config.ini` の `eval=` で eval2・nikque の `eval.dat` を読ませると、エンジンは動きますが、評価が正しくありません。そのときは、GUI がメッセージで知らせます（[12. 困ったときは](12-troubleshooting.md)）。
 - 48 枠の版は付いていません。最後の 48 枠の版は、Heath の v4.5.5-heath.23 の Release の `edax-4.5.5-heath.23-48.zip` です。使うときは、次のようにします。
@@ -159,8 +159,8 @@
   48 枠の exe には、同じ ZIP の 48 枠の `eval.dat` を使ってください。取り違えると、メッセージは出ずに、評価が正しくなくなります。
 - メモリの目安：
   - heath.20 は、エンジン 1 つで約 160 MB（`wEdax-x86-64.exe`）〜約 275 MB（AVX-512 の `wEdax-x86-64-v4.exe`）を使います。
-  - heath.24 は、さらに `eval.dat.nn` と `eval.dat.nnlo` の約 115 MB を読み込みます。
-  - GUI はエンジンを最大 5 つ起動します。メイン・探索用・ツール用・対局用・比較用です。すべて heath.20 だと、約 0.8〜1.4 GB になります。heath.24 では、さらに約 0.6 GB 増えます。
+  - heath.24 からは、さらに `eval.dat.nn` と `eval.dat.nnlo` の約 115 MB を読み込みます。
+  - GUI はエンジンを最大 5 つ起動します。メイン・探索用・ツール用・対局用・比較用です。すべて heath.20 だと、約 0.8〜1.4 GB になります。heath.24 からは、さらに約 0.6 GB 増えます。
   - 置換表を大きくしたり、スレッドを増やしたりすると、さらに増えます。book の大きさは、これとは別に足されます。
 - book の形式は変わっていません。前の版で使っていた book は、そのまま読めます。
 - ただし、前の版で学習した book の値は、前の評価関数でつけたものです。
