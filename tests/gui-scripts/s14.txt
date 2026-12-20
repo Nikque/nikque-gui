@@ -15,7 +15,7 @@ ponder on
 game black
 play f5
 waitgame 5
-play e3
+play c3
 waitgame 5
 screenshot s14-02-ponder.png
 ponder off
