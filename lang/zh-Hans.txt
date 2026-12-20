@@ -693,6 +693,7 @@ bar.precision_off=book 精度：不计算（分析 → 计算 book 的精度）
 level.window=评估的 Lv
 level.note=Edax 的 Lv（0～60）。越大读得越深，也越费时（21 为参考）。拖动滑块或输入数字来选择
 menu.view.design.toggle=切换设计（标准 ⇄ 肉球）
+menu.view.decimals=评估值显示到小数点后两位（Heath 的搜索值）
 menu.view.pv=在棋盘上显示鼠标所指着法的预想变化
 menu.view.opening_marks=标记定式进行中的着法
 action.design=切换设计

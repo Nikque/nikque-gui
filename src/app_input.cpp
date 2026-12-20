@@ -18,15 +18,17 @@ std::vector<const MoveEval *> App::sorted_moves(const PosInfo &info) const
 	auto key = [&](const MoveEval &m, bool *known) -> long long {
 		int x = 0;
 		*known = true;
+		// (in 1/100 disc when the decimals are shown: they round to the whole values, so the order of those stays)
+		auto hundredths = [&](int whole, std::optional<int> v) { return decimals_ ? v.value_or(whole * 100) : whole * 100; };
 		switch (sort_col_) {
 		case Column::Move: return m.sq;
-		case Column::Value: *known = shown_value(m, use_book_, &x); return x;
+		case Column::Value: *known = shown_value(m, use_book_, &x); return hundredths(x, shown_hundredths(m, use_book_));
 		case Column::Stage: *known = m.book_row; return m.stage * 1000 + (m.missing >= 0 ? 999 - std::min<long long>(m.missing, 999) : 0);
 		case Column::Missing: *known = m.missing >= 0; return m.missing;
 		case Column::Positions: *known = m.positions >= 0 || m.lines >= 0; return m.positions >= 0 ? m.positions : m.lines;
 		case Column::Level: x = m.in_book ? m.book_level : shown_level(m, use_book_); *known = x > 0; return x;
 		case Column::Umi: *known = m.umi_known && !m.umi_none; return -(static_cast<long long>(m.umi_black) + m.umi_white);
-		case Column::Compare: *known = m.cmp_searched; return m.cmp_score;
+		case Column::Compare: *known = m.cmp_searched; return hundredths(m.cmp_score, m.cmp_score_100);
 		default: return 0;
 		}
 	};
@@ -752,6 +754,7 @@ void App::on_command(int id)
 		break;
 	case cmd::LevelChoose: choose_level(); break;
 	case cmd::PvOnBoard: flip(pv_on_board_, false); break;
+	case cmd::Decimals: set_decimals(!decimals_); break;
 	case cmd::OpeningMarks: flip(opening_marks_, false); break;
 	case cmd::BookmarksShow: flip(bookmarks_shown_, true); break;
 	case cmd::RecordBoxShow: flip(record_box_, true); break;

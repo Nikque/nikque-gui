@@ -10,6 +10,7 @@ The View menu:
 - Effects: On, Subdued (no motion), Off. Lower in the same menu, choose the effects of the top stage (stage 7): Strong, Normal, Weak.
 - Board orientation: 8 orientations (R cycles through them). The game itself is transformed.
 - Move numbers on the discs.
+- Show the values with two decimals (the search of Heath). Off by default ([3. The screen](03-screen.md)).
 - Show on the board the expected line of the move under the mouse (off by default).
 - Mark the moves on the lines of the openings (on by default).
 - Number on the squares ([4. Analysis](04-analysis.md)).
@@ -37,7 +38,7 @@ If the file cannot be written (in a read-only folder, for example):
 | `[books]` | `recent1` to `recent8` (the list of Book → Recent books) |
 | `[analysis]` | `level`, `threads` (0: all), `hash` (bits of the hash table; 0: the engine's), `umi`, `x`, `y`, `base`, `stages`, `precision` (1: compute the book accuracy), `backward`, `forward` (the order of the search of the game), `compare` |
 | `[play]` | `level`, `opening` (`search\|best\|wide`), `width`, `until`, `clock`, `ponder`, `keep_hash`, `end_keep`, `end_list` |
-| `[view]` | `design`, `effects`, `language`, `numbers`, `opening_marks` (0: no marks on the lines of the openings), `record_box` (0: no box of the moves), `upper_moves` (1: the game written in capitals), `graph_end` (0: no ranges searched to the end on the graph), `pv` (1: the expected line on the board), `cell_info`, `fps`, `font`, `opening_file`, `screenshot_dir` |
+| `[view]` | `design`, `effects`, `language`, `numbers`, `opening_marks` (0: no marks on the lines of the openings), `record_box` (0: no box of the moves), `upper_moves` (1: the game written in capitals), `graph_end` (0: no ranges searched to the end on the graph), `decimals` (1: the values with two decimals), `pv` (1: the expected line on the board), `cell_info`, `fps`, `font`, `opening_file`, `screenshot_dir` |
 | `[window]` | size and place, `tab`, `panel_w`, `bookmarks` (1: the row of bookmarks) |
 | `[list]` | `start_ply` (the move to open games of the list at; -1: the last) |
 | `[learn]` | the last learning command and its position (for Continue from the file saved on the way) |

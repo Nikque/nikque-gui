@@ -322,6 +322,7 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		return true;
 	}
 	if (c == "pv") return toggle(pv_on_board_, cmd::PvOnBoard);
+	if (c == "decimals") return toggle(decimals_, cmd::Decimals);
 	if (c == "precision") return toggle(precision_, cmd::PrecisionOn);
 	if (c == "bookmarks") return toggle(bookmarks_shown_, cmd::BookmarksShow);
 	if (c == "openingmarks") return toggle(opening_marks_, cmd::OpeningMarks);

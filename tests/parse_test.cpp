@@ -269,6 +269,19 @@ int main()
 		CHECK(b && b->book && b->score == -3 && b->pv.size() == 3);
 		auto bound = parse_hint_line("21@98%  <+04       0:00.500    100   2000 c4 c3");
 		CHECK(bound && bound->bound == '<' && bound->score == 4);
+		CHECK(h && !h->score_100 && bound && !bound->score_100);
+		// the score with its decimals (score-decimals on): its whole score is the rounding, a half away from 0
+		const struct {
+			const char *text;
+			int score, score_100;
+		} decimals[] = {{"+01.62", 2, 162}, {"+01.49", 1, 149}, {"+00.50", 1, 50}, {"-00.50", -1, -50}, {"-00.30", 0, -30},
+		                {"+00.00", 0, 0},   {"-12.34", -12, -1234}, {"-03.75", -4, -375}};
+		for (const auto &[text, score, score_100] : decimals) {
+			auto d = parse_hint_line("16@73%  " + std::string(text) + "     0:00.046        429076    9327739 d3 E3 f4");
+			CHECK(d && d->score == score && d->score_100 == score_100 && d->pv.size() == 3);
+		}
+		for (const char *text : {"+01.6", "+01.625", "+01.-5", ".50", "+1.x2"})
+			CHECK(!parse_hint_line("16@73%  " + std::string(text) + "     0:00.046        429076    9327739 d3 E3 f4"));
 		CHECK(!parse_hint_line("New book 10 20......done"));
 		CHECK(!parse_hint_line("Edax version 4.5.5 Oct 19 2026 20:05:32 for Windows"));
 		CHECK(!parse_hint_line("@begin id=1 ply=0 turn=black moves=4 book=1"));

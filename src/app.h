@@ -216,6 +216,7 @@ enum : int {
 	RecordBoxShow,
 	UpperMoves,
 	GraphEndShow,
+	Decimals,
 	Rotate0 = 1640,  // + symmetry 0..7
 	CellInfoNone = 1650,
 	CellInfoPositions,
@@ -266,6 +267,7 @@ enum class Tab : int { Moves = 0, Book = 1, Record = 2, List = 3, Tree = 4, Coun
 enum class CellInfo : int { None = 0, Positions, Level, Stage, Umi };
 enum class EngineKind : int { Nikque18 = 0, Newedax = 1 };
 // the section of config.ini and the folder of an engine (up to 0.2.0 the C version was "nikque18")
+std::wstring hundredths_text(int v);  // a value in 1/100 disc: "1.62", "-0.30"
 inline const char *engine_section(EngineKind k) { return k == EngineKind::Newedax ? "newedax" : "nikque"; }
 enum class UmiMode : int { Best = 0, Loss = 1, Off = 2, Range = 3 };
 enum class Column : int { Move, Value, Stage, Missing, Positions, Level, Umi, Compare, Count };
@@ -328,6 +330,7 @@ struct CellView {
 	bool last = false;
 	bool has_value = false;
 	int value = 0;
+	std::optional<int> value_100;  // the value with its decimals (1/100 disc), when they are shown and known
 	char bound = 0;
 	int stage = 0;
 	int level = 0;          // the small "Lv" of stage 0 (0: none)
@@ -450,6 +453,7 @@ public:
 	bool background_paused_ = false;  // "stop the background work": nothing starts again before the position changes
 	bool bookmarks_shown_ = true;     // the row of the pictures of the bookmarks (kept lines) above the graph
 	bool record_box_ = true;          // the row of the moves as text above the graph
+	bool decimals_ = false;           // the values of the search with two decimals, when the engine gives them (Heath)
 	bool upper_moves_ = false;        // the moves given out as text in capitals (F5D6)
 	bool learn_keeps_book_ = false;   // the command of the main engine does not change the book (book deviate ... export; set by start_learning_at)
 	std::wstring devexp_file_;        // the file of the last export of the lines of book deviate
@@ -972,6 +976,8 @@ public:
 	bool take_back();
 	EngineKind other_kind() const { return kind_ == EngineKind::Newedax ? EngineKind::Nikque18 : EngineKind::Newedax; }
 	void set_compare(bool on);
+	void set_decimals(bool on);      // the values of the search with two decimals, or whole
+	void send_decimals(int role);    // the setting, to an engine that knows it
 	void compare_request();
 	void compare_line(const std::string &line);
 

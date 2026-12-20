@@ -58,6 +58,8 @@ void stage_dot(Gfx &gx, const Theme &th, int k, PointF p, float r)
 
 // a value with its sign: +3, 0, -2
 std::wstring signed_value(int v) { return (v > 0 ? L"+" : L"") + std::to_wstring(v); }
+// with its two decimals when there are some to show
+std::wstring signed_value(int v, std::optional<int> v_100) { return v_100 ? (*v_100 > 0 ? L"+" : L"") + hundredths_text(*v_100) : signed_value(v); }
 
 // the umigame numbers of a move (black:white), "≦" before them while they are not exact
 std::wstring umi_text(const MoveEval &m)
@@ -249,12 +251,14 @@ void draw_moves_table(App &app, const Theme &th)
 		row_back(app, th, row, m.sq == app.selected_sq_, m.sq == app.hover_sq_);
 		int v = 0;
 		bool hv = shown_value(m, app.use_book_, &v);
+		std::optional<int> v_100 = shown_hundredths(m, app.use_book_);
 		// the move played next in the game: the value that came back from the next position
 		const int cur = app.game_.cursor();
 		const bool improved = app.line_.size() == static_cast<size_t>(app.game_.size()) + 1 && cur < app.game_.size() &&
 		                      app.game_.moves()[cur] == m.sq && app.line_[cur].played_improved;
 		if (improved) {
 			v = app.line_[cur].played;
+			v_100 = app.line_[cur].played_100;
 			hv = true;
 		}
 		const int stage = (app.use_book_ && m.book_row) ? m.stage : -1;
@@ -266,7 +270,7 @@ void draw_moves_table(App &app, const Theme &th)
 				break;
 			case Column::Value:
 				if (hv) {
-					std::wstring s = signed_value(v);
+					std::wstring s = signed_value(v, app.decimals_ ? v_100 : std::nullopt);
 					// the bound of the value shown ('<', '>'): of the value that came back when it did
 					const char bound = improved ? app.line_[cur].played_bound : shown_bound(m, app.use_book_);
 					if (bound) s.insert(s.begin(), static_cast<wchar_t>(bound));
@@ -277,7 +281,7 @@ void draw_moves_table(App &app, const Theme &th)
 				break;
 			case Column::Compare:
 				if (m.cmp_searched) {
-					std::wstring s = signed_value(m.cmp_score);
+					std::wstring s = signed_value(m.cmp_score, app.decimals_ ? m.cmp_score_100 : std::nullopt);
 					if (m.cmp_bound) s.insert(s.begin(), static_cast<wchar_t>(m.cmp_bound));
 					gx.draw_text(s, f, r, th.text);
 				} else if (app.cmp_busy_) {

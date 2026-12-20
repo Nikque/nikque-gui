@@ -36,6 +36,17 @@ The top bar also shows a message in these cases:
 - Left-click to play a move. Right-click or press Left to go back one move.
 - View → Number on the squares shows book positions, Lv, the accuracy stage or umigame numbers at the lower left of each square.
 
+### Values with two decimals
+
+With View → Show the values with two decimals (the search of Heath) turned on, the board and the Moves tab show the values as `1.62`.
+
+- **This is off by default.**
+- Heath gives the decimals from heath.25. The values of Heath up to heath.24 and of nikque are shown as whole numbers.
+- The values of the book and the values searched to the end are whole numbers. A value of the search is also shown as a whole number when its decimals cannot be determined.
+- A value with decimals rounds to the whole value shown without them.
+- The search compares whole discs. The decimals are a guide within that whole value. When two moves differ only in their decimals, the search has not compared which one is better.
+- The frame of the best move follows the whole values.
+
 ### Marks on the lines of the openings
 
 A move that leads to a registered opening (`opening.ini`) has a mark at the upper right of its square.

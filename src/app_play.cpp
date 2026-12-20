@@ -452,6 +452,7 @@ void App::set_compare(bool on)
 				compare_ = false;
 			} else {
 				send(4, "mode 3\n");
+				if (decimals_) send_decimals(4);
 				engine_level_[4] = level_;
 				cmp_busy_ = cmp_accept_ = false;
 				log(lang::f("compare.started", {lang::t(k == EngineKind::Newedax ? "engine.newedax" : "engine.nikque"), exe}));
@@ -521,6 +522,7 @@ void App::compare_line(const std::string &line)
 		if (MoveEval *m = info.find(h->pv[0])) {
 			m->cmp_searched = true;
 			m->cmp_score = h->score;
+			m->cmp_score_100 = h->score_100;
 			m->cmp_depth = h->depth;
 			m->cmp_selectivity = h->selectivity;
 			m->cmp_bound = h->bound;

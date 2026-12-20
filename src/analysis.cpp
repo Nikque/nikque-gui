@@ -2,6 +2,7 @@
 
 #include <bit>
 #include <charconv>
+#include <cstdlib>
 
 #include "game.h"
 
@@ -30,12 +31,14 @@ void PosInfo::reset_book()
 		m.sq = keep.sq;
 		m.searched = keep.searched;
 		m.score = keep.score;
+		m.score_100 = keep.score_100;
 		m.depth = keep.depth;
 		m.selectivity = keep.selectivity;
 		m.bound = keep.bound;
 		m.pv = std::move(keep.pv);
 		m.cmp_searched = keep.cmp_searched;
 		m.cmp_score = keep.cmp_score;
+		m.cmp_score_100 = keep.cmp_score_100;
 		m.cmp_depth = keep.cmp_depth;
 		m.cmp_selectivity = keep.cmp_selectivity;
 		m.cmp_bound = keep.cmp_bound;
@@ -80,11 +83,13 @@ void PosInfo::reset_search()
 	for (auto &m : moves) {
 		m.searched = false;
 		m.score = m.depth = 0;
+		m.score_100.reset();
 		m.selectivity = 100;
 		m.bound = 0;
 		m.pv.clear();
 		m.cmp_searched = false;
 		m.cmp_score = m.cmp_depth = 0;
+		m.cmp_score_100.reset();
 		m.cmp_selectivity = 100;
 		m.cmp_bound = 0;
 	}
@@ -250,7 +255,18 @@ std::optional<HintLine> parse_hint_line(std::string_view line)
 		h.bound = sc[0];
 		sc.remove_prefix(1);
 	}
-	if (!read_int(sc, &h.score)) return std::nullopt;
+	if (const size_t dot = sc.find('.'); dot != std::string_view::npos) {
+		// "+01.62": two decimals. The whole score of the search is its rounding, a half away from 0
+		int whole = 0, part = 0;
+		const std::string_view d = sc.substr(dot + 1);
+		if (d.size() != 2 || d[0] < '0' || d[0] > '9' || !read_int(sc.substr(0, dot), &whole) || !read_int(d, &part)) return std::nullopt;
+		const bool minus = sc[0] == '-';  // ("-00.30")
+		const int v = std::abs(whole) * 100 + part;
+		h.score_100 = minus ? -v : v;
+		h.score = minus ? -((v + 50) / 100) : (v + 50) / 100;
+	} else if (!read_int(sc, &h.score)) {
+		return std::nullopt;
+	}
 	// the rest: time, nodes, speed, then the moves
 	for (; k < w.size(); ++k) {
 		const int sq = parse_square(w[k]);
@@ -320,6 +336,12 @@ bool shown_value(const MoveEval &m, bool use_book, int *value)
 		return true;
 	}
 	return false;
+}
+
+std::optional<int> shown_hundredths(const MoveEval &m, bool use_book)
+{
+	// (the order of shown_value: a value of the book goes before the search)
+	return m.searched && !(use_book && m.in_book) ? m.score_100 : std::nullopt;
 }
 
 int shown_level(const MoveEval &m, bool use_book)
@@ -430,6 +452,7 @@ std::vector<LineEval> backward_line(const Game &g, const AnalysisCache &cache, b
 		const LineEval *next = i < n ? &line[i + 1] : nullptr;
 		const bool turn = i < n && g.at(i + 1).side != p.side;  // the side changes to the next position
 		auto from_next = [&](int v) { return turn ? -v : v; };
+		auto from_next_100 = [&](std::optional<int> v) { return v ? std::optional<int>(from_next(*v)) : v; };
 		if (p.game_over()) {
 			const int b = std::popcount(p.black), w = std::popcount(p.white), em = 64 - b - w;
 			const int diff = b > w ? b - w + em : b < w ? b - w - em : 0;
@@ -443,6 +466,7 @@ std::vector<LineEval> backward_line(const Game &g, const AnalysisCache &cache, b
 				e.known = e.played_known = true;
 				e.complete = next->complete;
 				e.best = e.played = from_next(next->best);
+				e.best_100 = e.played_100 = from_next_100(next->best_100);
 				e.lower = turn ? -next->upper : next->lower;
 				e.upper = turn ? -next->lower : next->upper;
 				e.exact = e.played_exact = next->exact;
@@ -454,17 +478,20 @@ std::vector<LineEval> backward_line(const Game &g, const AnalysisCache &cache, b
 		if (!info) continue;
 		constexpr int unbounded = LineEval::unbounded;
 		int lower = -unbounded, upper = -unbounded;
+		std::optional<int> lower_100;  // the decimals of the best value
 		bool all = !info->moves.empty(), lower_exact = false, omitted = false;
 		const bool complete_book = use_book && info->in_book && !info->book_preview_id && (info->values_done || info->book_peeked);
 		for (const MoveEval &m : info->moves) {
 			int v = 0;
 			bool known = shown_value(m, use_book, &v);
+			std::optional<int> v_100 = shown_hundredths(m, use_book);
 			bool ex = known && !(use_book && m.in_book) && move_exact(m, p);
 			char bound = known ? shown_bound(m, use_book) : 0;
 			bool improved = false;
 			const bool played = i < n && m.sq == g.moves()[i];
 			if (played && backward && next && next->complete && !(use_book && m.in_book) && !ex) {
 				v = from_next(next->best);
+				v_100 = from_next_100(next->best_100);
 				ex = next->exact;
 				bound = turn ? other_side_bound(next->bound) : next->bound;
 				known = improved = true;
@@ -472,6 +499,7 @@ std::vector<LineEval> backward_line(const Game &g, const AnalysisCache &cache, b
 			if (played) {
 				e.played_known = known;
 				e.played = v;
+				e.played_100 = v_100;
 				e.played_exact = ex;
 				e.played_bound = bound;
 				e.played_improved = improved;
@@ -484,6 +512,8 @@ std::vector<LineEval> backward_line(const Game &g, const AnalysisCache &cache, b
 			}
 			const int lo = improved ? (turn ? -next->upper : next->lower) : (bound == '<' ? -unbounded : v);
 			const int hi = improved ? (turn ? -next->lower : next->upper) : (bound == '>' ? unbounded : v);
+			if (lo > lower) lower_100 = v_100;
+			else if (lo == lower && v_100) lower_100 = std::max(lower_100.value_or(*v_100), *v_100);
 			if (lo > lower || (lo == lower && ex)) {
 				lower = lo;
 				lower_exact = ex;
@@ -496,9 +526,11 @@ std::vector<LineEval> backward_line(const Game &g, const AnalysisCache &cache, b
 			e.known = true;
 			if (lower == e.upper) {
 				e.best = lower;
+				e.best_100 = lower_100;
 				e.exact = all && lower_exact && !omitted;
 			} else if (lower != -unbounded) {
 				e.best = lower;
+				e.best_100 = lower_100;
 				e.bound = '>';
 			} else {
 				e.best = upper;

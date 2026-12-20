@@ -1015,6 +1015,58 @@ static void test_pv_on_board()
 	CHECK(a->cell_view(parse_square("d6")).pv_num == 0);
 }
 
+// The values with two decimals: shown when it is set so and the engine gave them; a value of the book stays whole; the
+// value that comes back from the next position keeps its decimals.
+static void test_decimals()
+{
+	auto a = make_app();
+	a->show_eval_ = true;
+	a->use_book_ = false;
+	a->decimals_ = false;
+	const int f5 = parse_square("f5"), d6 = parse_square("d6");
+	PosInfo &info = a->cache_.get(a->game_.now());
+	for (auto &m : info.moves) {
+		m.searched = true;
+		m.depth = 10;
+		m.score = 2;
+		m.score_100 = m.sq == f5 ? 162 : 241;
+	}
+	CHECK(!a->cell_view(f5).value_100 && a->cell_view(f5).value == 2);
+	std::wstring err;
+	CHECK(a->script_command("decimals on", 1, &err) && a->decimals_);
+	// (turned on: the positions searched without the decimals are searched again)
+	CHECK(!a->cache_.get(a->game_.now()).find(f5)->searched);
+	for (auto &m : a->cache_.get(a->game_.now()).moves) {
+		m.searched = true;
+		m.depth = 10;
+		m.score = 2;
+		m.score_100 = m.sq == f5 ? 162 : 241;
+	}
+	CHECK(a->cell_view(f5).value_100 == 162 && a->cell_view(f5).value == 2 && a->cell_view(f5).best);
+	a->sort_col_ = Column::Value;
+	a->sort_desc_ = true;
+	CHECK(a->sorted_moves(a->cache_.get(a->game_.now())).back()->sq == f5);
+	MoveEval *m = a->cache_.get(a->game_.now()).find(f5);
+	m->in_book = true;
+	m->book_value = 1;
+	a->use_book_ = true;
+	CHECK(!a->cell_view(f5).value_100 && a->cell_view(f5).value == 1);
+	a->use_book_ = false;
+	// the next position: its best value goes back to f5, with its sign changed
+	a->game_.play(f5);
+	for (auto &n : a->cache_.get(a->game_.now()).moves) {
+		n.searched = true;
+		n.depth = 9;
+		n.score = n.sq == d6 ? -1 : -3;
+		n.score_100 = n.sq == d6 ? -75 : -290;
+	}
+	const std::vector<LineEval> line = backward_line(a->game_, a->cache_, false, true);
+	CHECK(line[1].best == -1 && line[1].best_100 == -75);
+	CHECK(line[0].played_improved && line[0].played == 1 && line[0].played_100 == 75);
+	CHECK(hundredths_text(162) == L"1.62" && hundredths_text(-30) == L"-0.30" && hundredths_text(5) == L"0.05" &&
+	      hundredths_text(-1234) == L"-12.34" && hundredths_text(0) == L"0.00");
+}
+
 // The precision stages can be left out (heavy books): book moveinfo is asked without them, a book move shows its
 // value without the level of the search; with them again, the position is asked again.
 static void test_precision_off()
@@ -2426,7 +2478,7 @@ static void test_script_switches()
 	} switches[] = {{"book", &App::use_book_},          {"eval", &App::show_eval_},          {"numbers", &App::move_numbers_},
 	                {"pv", &App::pv_on_board_},         {"precision", &App::precision_},     {"bookmarks", &App::bookmarks_shown_},
 	                {"openingmarks", &App::opening_marks_}, {"recordbox", &App::record_box_}, {"graphend", &App::graph_end_},
-	                {"uppermoves", &App::upper_moves_}, {"ponder", &App::ponder_},
+	                {"uppermoves", &App::upper_moves_}, {"decimals", &App::decimals_},   {"ponder", &App::ponder_},
 	                {"keep-hash", &App::keep_hash_}};
 	std::wstring err;
 	for (const auto &[name, flag] : switches) {
@@ -3667,6 +3719,8 @@ int main(int argc, char **argv)
 	test_missing_other_position();
 	std::printf("%s\n", "test_pv_on_board");
 	test_pv_on_board();
+	std::printf("%s\n", "test_decimals");
+	test_decimals();
 	std::printf("%s\n", "test_precision_off");
 	test_precision_off();
 	std::printf("%s\n", "test_graph_yields");

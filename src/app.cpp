@@ -53,6 +53,12 @@ std::wstring cell_info_text(const MoveEval &m, CellInfo what, bool use_book)
 
 }  // namespace
 
+std::wstring hundredths_text(int v)
+{
+	const int a = std::abs(v), part = a % 100;
+	return (v < 0 ? L"-" : L"") + std::to_wstring(a / 100) + (part < 10 ? L".0" : L".") + std::to_wstring(part);
+}
+
 int Layout::square_at(float x, float y) const
 {
 	const int ox = bx + frame + line, oy = by + frame + line;
@@ -169,6 +175,7 @@ void App::load_config()
 	opening_marks_ = ini_.get_bool("view", "opening_marks", true);
 	record_box_ = ini_.get_bool("view", "record_box", true);
 	upper_moves_ = ini_.get_bool("view", "upper_moves", false);
+	decimals_ = ini_.get_bool("view", "decimals", false);
 	graph_end_ = ini_.get_bool("view", "graph_end", true);
 	bookmarks_shown_ = ini_.get_bool("window", "bookmarks", true);
 	anim_fps_ = ini_.get_int("view", "fps", 20, 5, 60);
@@ -263,6 +270,7 @@ bool App::save_config()
 	ini_.set_int("view", "record_box", record_box_);
 	ini_.set_int("view", "graph_end", graph_end_);
 	ini_.set_int("view", "upper_moves", upper_moves_);
+	ini_.set_int("view", "decimals", decimals_);
 	ini_.set_int("window", "bookmarks", bookmarks_shown_);
 	ini_.set("engine", "kind", engine_section(kind_));
 	ini_.set_int("engine", "search", search_engine_);
@@ -549,6 +557,7 @@ void App::build_menu()
 	item(ori, cmd::RotateNext, t("menu.view.orient.next"), keys_.describe(Action::Rotate));
 	sub(view, ori, t("menu.view.orient"));
 	item(view, cmd::MoveNumbers, t("menu.view.numbers"));
+	item(view, cmd::Decimals, t("menu.view.decimals"));
 	item(view, cmd::PvOnBoard, t("menu.view.pv"));
 	item(view, cmd::OpeningMarks, t("menu.view.opening_marks"));
 	MenuRef ci = menu_new();
@@ -619,6 +628,7 @@ void App::update_menu()
 	radio(cmd::Backward, cmd::BackgroundOff, backward_ ? cmd::Backward : forward_ ? cmd::Forward : cmd::BackgroundOff);
 	check(cmd::PrecisionOn, precision_);
 	check(cmd::PvOnBoard, pv_on_board_);
+	check(cmd::Decimals, decimals_);
 	check(cmd::OpeningMarks, opening_marks_);
 	check(cmd::BookmarksShow, bookmarks_shown_);
 	check(cmd::RecordBoxShow, record_box_);
@@ -941,6 +951,8 @@ CellView App::cell_view(int sq) const
 		return shown_value(o, use_book_, x);
 	};
 	v.has_value = value_of(*m, &v.value);
+	if (v.has_value && decimals_)
+		v.value_100 = le && sq == played_sq && le->played_improved ? le->played_100 : shown_hundredths(*m, use_book_);
 	if (v.has_value) v.bound = le && sq == played_sq && le->played_improved ? le->played_bound : shown_bound(*m, use_book_);
 	v.stage = (use_book_ && m->book_row && m->stage > 0) ? m->stage : 0;
 	// a value of the book whose stage is not known (the precision stages not asked, or not come yet): no level of the search

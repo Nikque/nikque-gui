@@ -36,6 +36,7 @@ struct MoveEval : BookMoveEval {
 	// search (hint), from the side to move
 	bool searched = false;
 	int score = 0;
+	std::optional<int> score_100;  // the score in 1/100 disc, when the engine gave its decimals (it rounds to score)
 	int depth = 0;
 	int selectivity = 100;
 	char bound = 0;          // '<' or '>' when the score is a bound
@@ -43,6 +44,7 @@ struct MoveEval : BookMoveEval {
 	// the other engine (compare mode), from the side to move
 	bool cmp_searched = false;
 	int cmp_score = 0, cmp_depth = 0, cmp_selectivity = 100;
+	std::optional<int> cmp_score_100;
 	char cmp_bound = 0;
 
 	long long positions = -1;  // independent count request
@@ -144,12 +146,13 @@ private:
 	std::vector<std::pair<std::string_view, std::string_view>> kv_;
 };
 
-// a line of hint: "16@73%  +00  0:00.046  429076  9327739 d3 E3 f4 C3 ..."
+// a line of hint: "16@73%  +00  0:00.046  429076  9327739 d3 E3 f4 C3 ..." (the score "+01.62" with its decimals)
 struct HintLine {
 	bool book = false;
 	int depth = 0;
 	int selectivity = 100;
 	int score = 0;
+	std::optional<int> score_100;
 	char bound = 0;
 	std::vector<int> pv;
 };
@@ -195,12 +198,14 @@ struct LineEval {
 	bool known = false;      // a best value is known
 	bool complete = false;   // every move has a value (so the best value can go back)
 	int best = 0;            // from the side to move
+	std::optional<int> best_100;  // in 1/100 disc, when the engine gave its decimals
 	static constexpr int unbounded = 999;
 	int lower = -unbounded, upper = unbounded;
 	bool exact = false;
 	char bound = 0;          // '<' or '>' when the best value is a bound of the search (from the side to move)
 	bool played_known = false;  // the move played from here (the next move of the game)
 	int played = 0;
+	std::optional<int> played_100;
 	bool played_exact = false;
 	char played_bound = 0;
 	bool played_improved = false;
@@ -224,6 +229,8 @@ std::optional<MissingLine> parse_missing_line(const Fields &f);
 // the value shown for a move: the book's when it is in the book (and the book is used), else the search's,
 // else the leaf's. Returns false when nothing is known yet.
 bool shown_value(const MoveEval &m, bool use_book, int *value);
+// the value shown in 1/100 disc: only a value of the search whose decimals the engine gave (a value of the book is whole)
+std::optional<int> shown_hundredths(const MoveEval &m, bool use_book);
 // the "Lv" shown for a value that is not from the book (search depth, or the leaf's level)
 int shown_level(const MoveEval &m, bool use_book);
 

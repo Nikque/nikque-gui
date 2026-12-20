@@ -30,6 +30,7 @@
 | `precision on\|off` | book の精度を計算する・しない |
 | `analysis backward\|forward\|off` | 棋譜の局面を裏で読む順（後ろから解析・前から解析・読まない） |
 | `stop` | 裏の処理を止める |
+| `decimals on\|off` | 評価値を小数点第 2 位まで表示する・しない（Heath の探索の値） |
 | `pv on\|off` | マウスを乗せた手の読み筋を盤に表示する・しない |
 | `openingmarks on\|off` | 定石の手順の手に印を付ける・付けない |
 | `recordbox on\|off` | 棋譜の欄を表示する・しない |

@@ -30,6 +30,7 @@ Rules:
 | `precision on\|off` | compute the book accuracy or not |
 | `analysis backward\|forward\|off` | the order of the search of the game in the background (backward analysis, forward analysis, none) |
 | `stop` | stops the background work |
+| `decimals on\|off` | show the values with two decimals (the search of Heath), or not |
 | `pv on\|off` | the expected line of the move under the mouse on the board, or not |
 | `openingmarks on\|off` | the marks on the lines of the openings, or not |
 | `recordbox on\|off` | the box of the moves, or not |

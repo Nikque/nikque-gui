@@ -300,6 +300,7 @@ void App::start_engines()
 			book_peek_.start(book, hwnd_, WM_BOOK_PEEK, ++book_peek_generation_);
 		}
 		send(role, "mode 3\n");
+		if (role == 1 && decimals_) send_decimals(role);
 		if (role == 0) {  // the settings of book learning (those changed while the last engine learned too)
 			learn_options_sent_ = 0;
 			send_learn_options();
@@ -314,6 +315,30 @@ void App::start_engines()
 	}
 	if (!eng_[0].alive) forget_main_requests();
 	if (!eng_[1].alive) hint_busy_ = false;
+}
+
+// The decimals of the scores are a setting of Heath (-score-decimals, off at first): nikque does not know it. A Heath
+// without it (up to heath.24) says so in a line of the log, and its values stay whole.
+void App::send_decimals(int role)
+{
+	if ((role == 4 ? other_kind() : kind_) == EngineKind::Newedax) send(role, decimals_ ? "score-decimals on\n" : "score-decimals off\n");
+}
+
+void App::set_decimals(bool on)
+{
+	decimals_ = on;
+	update_menu();
+	// the search in progress stops first (the rest of its lines would come without the decimals), and the positions
+	// searched without them are searched again
+	if (on) {
+		if (hint_busy_) stop_search(1);
+		if (cmp_busy_) stop_search(4);
+		cache_.clear_search();
+	}
+	for (const int role : {1, 4})
+		if (eng_[role].alive) send_decimals(role);
+	if (on) request_analysis();
+	invalidate();
 }
 
 // After a command that may change the book the main engine saves it as it ends ("quit"): it writes the whole book to
@@ -1091,6 +1116,7 @@ void App::on_engine(WPARAM tag, LPARAM event)
 				if (MoveEval *m = info.find(h->pv[0])) {
 					m->searched = true;
 					m->score = h->score;
+					m->score_100 = h->score_100;
 					m->depth = h->depth;
 					m->selectivity = h->selectivity;
 					m->bound = h->bound;

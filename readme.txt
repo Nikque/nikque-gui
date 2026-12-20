@@ -122,7 +122,8 @@ GUI は MIT ライセンスです。エンジン（Edax nikque・Heath）は GPL
   裏の処理を止める（棋譜リストの処理・精度の計算・棋譜の裏読み。局面を動かすとまた始まる）、
   棋譜のファイル（base の convert・unique・compare・check・correct・complete・problem・tofen）、スクリプト。
 - 表示：デザインを切り替える（D）、デザイン（標準・肉球）、効果（入・控えめ・切、いちばん上の段（段階 7）の
-  強さ）、盤の向き、手の番号、読み筋を盤に表示する、定石の手順の手に印を付ける、
+  強さ）、盤の向き、手の番号、評価値を小数点第 2 位まで
+  表示する（Heath の heath.25 からの探索の値）、読み筋を盤に表示する、定石の手順の手に印を付ける、
   マスの左下に表示する数（book の局面数・Lv・精度の段階・うみがめ数）、タブ、しおり、パネル、ログ。
 - しおり：M で今の局面にしおりを挟みます。新しい対局・棋譜の貼り付け・盤面配置・手順の推定のときも、
   それまでの棋譜に自動でしおりが挟まれます（数の制限なし、exe の隣の kept.txt）。グラフの上の
@@ -168,6 +169,7 @@ book deviate ... export など）は、終わるまで次の行を待ちます�
   precision on|off         book の精度を計算する・しない
   analysis backward|forward|off  棋譜の局面を裏で読む順（後ろから解析・前から解析・読まない）
   stop                     裏の処理を止める
+  decimals on|off          評価値を小数点第 2 位まで表示する・しない（Heath の探索の値）
   pv on|off                マウスを乗せた手の読み筋を盤に表示する・しない
   openingmarks on|off      定石の手順の手に印を付ける・付けない
   recordbox on|off         棋譜の欄を表示する・しない
@@ -216,7 +218,8 @@ book deviate ... export など）は、終わるまで次の行を待ちます�
        keep_hash（1 で置換表を手ごとに残す。newedax.14 から）・end_keep・end_list
 [view] design・effects・language・numbers・opening_marks（0 で定石の手順のマークを出さない）・
        record_box（0 で棋譜の欄を出さない）・upper_moves（1 で棋譜を大文字で出力）・
-       graph_end（0 でグラフに読み切りの範囲を出さない）・pv（1 で読み筋を盤に表示）・cell_info・fps・
+       graph_end（0 でグラフに読み切りの範囲を出さない）・
+       decimals（1 で評価値を小数点第 2 位まで表示）・pv（1 で読み筋を盤に表示）・cell_info・fps・
        font・opening_file・screenshot_dir
 [window] 大きさと場所、tab、panel_w、bookmarks（1 でしおりの列を表示）
 [list] start_ply（棋譜リストの棋譜を開く手数、-1 は最後）
@@ -351,7 +354,8 @@ The GUI is under the MIT License. The engines (Edax nikque, Heath) are GPL and r
   the search of the game; it starts again when the position changes); files of games (base convert, unique,
   compare, check, correct, complete, problem, tofen); command scripts.
 - View: switch the design (D), design (standard, paw), effects (on, subdued, off; the strength of the top stage),
-  orientation, move numbers, the expected line on the board, the marks on the lines of the openings,
+  orientation, move numbers, values with two decimals (the search of Heath from heath.25),
+  the expected line on the board, the marks on the lines of the openings,
   number on the squares (book positions, Lv, accuracy stage or umigame numbers at the lower left), tabs,
   bookmarks, panel, log.
 - Bookmarks: M bookmarks the position now. A new game, a pasted game, a position set up and a line found also
@@ -392,7 +396,7 @@ A UTF-8 text file with one command a line, run with Input/Output → Run a comma
 the start is set in [script] startup= of config.ini. Lines starting with # are notes. A command that starts
 work waits for its end. Relative names are from the script's folder. The commands are listed in the
 Japanese part above (moves, board, play, new, goto, back, forward, book, book reload, book deviate ... export,
-book reduce, eval, numbers, level, umi, precision, analysis, stop, pv, openingmarks, recordbox, recordtext, uppermoves,
+book reduce, eval, numbers, level, umi, precision, analysis, stop, decimals, pv, openingmarks, recordbox, recordtext, uppermoves,
 graphend, engine, design, effects, tab, rotate, cellinfo, lang, wait, estimate, keep, bookmark, bookmarks,
 screenshot, savelog, list ..., search, learn, edax, tool, run, game, comlevel, clock, ponder, keep-hash,
 opening, go, takeback, waitgame, compare, tree, log, quit).
