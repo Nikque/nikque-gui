@@ -4,7 +4,7 @@
 
 ## Installing
 
-1. Unpack the ZIP (`nikque-gui-0.4.13.zip`) anywhere. No installation is needed.
+1. Unpack the ZIP (`nikque-gui-0.4.14.zip`) anywhere. No installation is needed.
 2. Start `nikque-gui.exe`.
 
 Contents of the folder:
@@ -15,7 +15,7 @@ Contents of the folder:
 | `config.ini` | settings ([11. Settings](11-settings.md)) |
 | `lang\*.txt` | the words of the screen (Japanese, English, Simplified and Traditional Chinese) |
 | `engines\nikque` | Edax v4.5.5-nikque.36, C version |
-| `engines\newedax` | Heath (formerly newedax): heath.23, C++ version (the 64-slot build) |
+| `engines\newedax` | Heath (formerly newedax): heath.24, C++ version (the 64-slot build) |
 | `readme.txt` | short notes |
 
 - Each engine folder contains:
@@ -23,11 +23,12 @@ Contents of the folder:
   - `wEdax-x86-64-v3.exe` (AVX2)
   - `wEdax-x86-64.exe` (other x64 CPUs)
   - `data\eval.dat`
+- `engines\newedax` also contains `eval.dat.tilt`, `eval.dat.nn`, `eval.dat.nnlo` and `eval.dat.mpc` next to `data\eval.dat`. heath.24 uses them for its evaluation and search.
 - A `config.ini` from 0.2.0 or earlier (with the section `[nikque18]`) is read as is. It is then saved with `[nikque]`.
 
 ## Mac (trial version)
 
-From 0.4.3 there is a Mac version (`nikque-gui-0.4.13-mac.zip`).
+From 0.4.3 there is a Mac version (`nikque-gui-0.4.14-mac.zip`).
 
 - It runs on macOS 13 or later, on both Apple silicon and Intel Macs.
 - It is still a trial version. Please report anything that does not work well.
@@ -36,10 +37,10 @@ From 0.4.3 there is a Mac version (`nikque-gui-0.4.13-mac.zip`).
 2. Once, before the first start, run this command in Terminal. The app is not signed, so macOS blocks it otherwise.
 
    ```
-   xattr -dr com.apple.quarantine ~/Downloads/nikque-gui-0.4.13-mac
+   xattr -dr com.apple.quarantine ~/Downloads/nikque-gui-0.4.14-mac
    ```
 
-   Replace `~/Downloads/nikque-gui-0.4.13-mac` with the folder you unpacked.
+   Replace `~/Downloads/nikque-gui-0.4.14-mac` with the folder you unpacked.
 
    After this, the app and all the engines in the folder can be opened.
 3. Open `nikque GUI.app`.
@@ -50,8 +51,9 @@ The folder has the same contents as the Windows version: `config.ini`, `lang` an
   - `mEdax-arm64` (Apple silicon)
   - `mEdax-x64-modern` (Intel)
   - `data/eval.dat`
+- `engines/newedax` also contains `eval.dat.tilt`, `eval.dat.nn`, `eval.dat.nnlo` and `eval.dat.mpc` next to `data/eval.dat`. heath.24 uses them for its evaluation and search.
 - The nikque engine is built for this distribution from the source of the v4.5.5-nikque.36 tag, with profile-guided optimization (PGO; see `engines/nikque/SOURCE.txt`). It is a different file from the Mac programs in the release ZIP of nikque.36.
-- The Heath engine is built for this distribution from the source of the heath.23 tag (64 slots), with PGO (see `engines/newedax/SOURCE.txt`). This is because the heath.23 release has no engine for macOS.
+- The Heath engine is built for this distribution from the source of the heath.24 tag (64 slots), with PGO (see `engines/newedax/SOURCE.txt`). This is because the heath.24 release has no engine for macOS.
 - Paths use `/` as the separator. Paths in `config.ini` (`dir=` and others) are also written in the Mac form (for example `/Users/name/books/book.dat`).
 - Keys: use Command (⌘) where Windows uses Ctrl. For example, Command+C copies the game.
 - To right-click, click with two fingers on a trackpad, or click while holding control.
@@ -60,7 +62,7 @@ The folder has the same contents as the Windows version: `config.ini`, `lang` an
 
 ## Linux (trial version)
 
-From 0.4.4 there is a Linux version (`nikque-gui-0.4.13-linux.tar.gz`).
+From 0.4.4 there is a Linux version (`nikque-gui-0.4.14-linux.tar.gz`).
 
 - It runs on x86-64 Ubuntu 22.04 or later. It should also run on other distributions of the same time or later.
 - It uses GTK 3 for the screen.
@@ -69,7 +71,7 @@ From 0.4.4 there is a Linux version (`nikque-gui-0.4.13-linux.tar.gz`).
 1. Unpack it anywhere:
 
    ```
-   tar -xzf nikque-gui-0.4.13-linux.tar.gz
+   tar -xzf nikque-gui-0.4.14-linux.tar.gz
    ```
 
 2. Start `nikque-gui` in the folder. Open it from the file manager, or run `./nikque-gui` in a terminal.
@@ -83,15 +85,16 @@ The folder has the same contents as the Windows version: `config.ini`, `lang` an
   - `lEdax-x86-64-v3` (AVX2)
   - `lEdax-x86-64` (other x64 CPUs)
   - `data/eval.dat`
-- The engines are built for this distribution from the sources of their tags, with PGO (see `engines/*/SOURCE.txt`). The tags are v4.5.5-nikque.36, and heath.23 with 64 slots.
-- The Linux programs in the release ZIP of nikque.36 are for Ubuntu 24.04 or later. The heath.23 release has no engine for Linux.
+- `engines/newedax` also contains `eval.dat.tilt`, `eval.dat.nn`, `eval.dat.nnlo` and `eval.dat.mpc` next to `data/eval.dat`. heath.24 uses them for its evaluation and search.
+- The engines are built for this distribution from the sources of their tags, with PGO (see `engines/*/SOURCE.txt`). The tags are v4.5.5-nikque.36, and heath.24 with 64 slots.
+- The Linux programs in the release ZIP of nikque.36 are for Ubuntu 24.04 or later. The heath.24 release has no engine for Linux.
 - Paths use `/` as the separator. Paths in `config.ini` (`dir=` and others) are also written in the Linux form (for example `/home/name/books/book.dat`).
 - A file whose name contains a space cannot be passed to the engine directly. The GUI then passes it through a temporary folder, and the log says so.
 - If you move the folder, move `nikque-gui`, `config.ini`, `lang` and `engines` together.
 
 ## Android (trial version)
 
-From 0.4.4 there is an Android version (`nikque-gui-0.4.13-android.apk`).
+From 0.4.4 there is an Android version (`nikque-gui-0.4.14-android.apk`).
 
 - It is for arm64 devices with Android 10 or later. Most phones and tablets of today are arm64 devices.
 - It is still a trial version. It has been checked on an emulator only, not yet on a real device.
@@ -125,10 +128,11 @@ The first four are not in the menus either.
 
 Other notes:
 
-- Both engines are in the app. They are built for arm64-v8a for this distribution from the sources of the v4.5.5-nikque.36 and heath.23 tags, with PGO.
+- Both engines are in the app. They are built for arm64-v8a for this distribution from the sources of the v4.5.5-nikque.36 and heath.24 tags, with PGO.
 - They are different files from `aEdax-arm64-v8a` in the release ZIPs.
 - The engines run as separate programs.
-- Heath uses about 160 to 275 MB of memory for each engine. On a device with little memory, switch to Engine → nikque type to use less memory.
+- With heath.20, Heath uses about 160 to 275 MB of memory for each engine. heath.24 also loads about 115 MB of evaluation files.
+- On a device with little memory, switch to Engine → nikque type to use less memory.
 - The engines may keep thinking while another app is in front. When you are done, quit with Back.
 - The APK is signed with a trial key. If a later version cannot be installed over this one (the system says the keys differ), uninstall this one first, then install the new one.
 - Uninstalling resets the settings.
@@ -141,17 +145,21 @@ Switch with Engine → nikque type / Heath type (formerly newedax).
 - The type you choose is saved in `config.ini` and used at the next start.
 - Both engines have the same book analysis commands and give the same results.
 - From newedax.13 on, Heath uses a newly trained evaluation function (64 slots). Its `eval.dat` is about 108 MB. It is a different file from the `eval.dat` of nikque.
-- Use the `eval.dat` from the release of the same version as the Heath engine.
-  - The 64-slot heath.17, heath.18 and heath.19 builds use the same file. With an `eval.dat` from eval2 or nikque, the engine runs, but its evaluation is wrong.
-  - The GUI then shows a message ([12. Troubleshooting](12-troubleshooting.md)).
-- The 48-slot build is not included. It is `edax-4.5.5-heath.23-48.zip` in the Heath release. To use it:
+- heath.24 also reads `eval.dat.tilt`, `eval.dat.nn`, `eval.dat.nnlo` and `eval.dat.mpc` next to `eval.dat`.
+- Use the `eval.dat` and these four files from the release of the same version as the Heath engine.
+  - The `eval.dat` of heath.24 is a new file. It has the same size as the `eval.dat` of heath.23 and earlier, but it is different.
+  - Without the four files, the engine runs, but its evaluation is not that of heath.24. No message is shown.
+  - If you replace only `eval.dat` and leave the four files, the engine does not start.
+  - If `eval=` in `config.ini` points to an `eval.dat` from eval2 or nikque, the engine runs, but its evaluation is wrong. The GUI then shows a message ([12. Troubleshooting](12-troubleshooting.md)).
+- The 48-slot build is not included. It is `edax-4.5.5-heath.24-48.zip` in the Heath release. To use it:
   1. Unpack that ZIP into another folder.
   2. In `config.ini`, write its `bin` folder in `dir=` of `[newedax]`. `[newedax]` holds the Heath settings.
 
   Use the 48-slot `eval.dat` of the same ZIP with the 48-slot exe files. If they are mixed up, the evaluation is wrong, and no message is shown.
 - Memory:
   - One heath.20 engine uses about 160 MB (`wEdax-x86-64.exe`) to about 275 MB (`wEdax-x86-64-v4.exe`, AVX-512).
-  - The GUI starts up to five engines: main, search, tool, game and compare. With Heath for all of them, this is about 0.8 to 1.4 GB.
+  - heath.24 also loads `eval.dat.nn` and `eval.dat.nnlo`, about 115 MB.
+  - The GUI starts up to five engines: main, search, tool, game and compare. With heath.20 for all of them, this is about 0.8 to 1.4 GB. With heath.24, it is about 0.6 GB more.
   - A larger hash table or more threads use more memory. The book adds its own size on top of this.
 - The book format has not changed. Books you used with earlier versions can be read as they are.
 - However, if a book was learned with an earlier version, its values come from the earlier evaluation function.

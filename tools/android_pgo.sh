@@ -7,6 +7,12 @@ src=$(realpath "$2")
 weights=$(realpath "$3")
 destination=$4
 report=$(realpath -m "$5")
+# The files the engine reads next to its weights, by the end of their names ("tilt nn nnlo mpc": Heath; "": none).
+# The engine finds them by itself, and would run without them: all of them must be there.
+more=$6
+for k in $more; do
+    [ -s "$weights.$k" ] || { echo "No $weights.$k" >&2; exit 1; }
+done
 ndk=$(realpath "$ANDROID_NDK")
 toolchain=$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin
 runs=()

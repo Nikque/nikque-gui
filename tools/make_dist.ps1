@@ -4,17 +4,21 @@ param(
 	[Parameter(Mandatory)] [string]$NikqueZip,    # edax-4.5.5-nikque.<n>.zip
 	[Parameter(Mandatory)] [string]$NewedaxZip,   # edax-4.5.5-newedax.<n>-64.zip
 	# what the releases say (gh release view <tag> --json assets: the digest and the size; git ls-remote: the commit of the
-	# tag; the size of bin\data\eval.dat in the ZIP)
+	# tag; the sizes of bin\data\eval.dat and, for Heath, of the four files next to it in the ZIP)
 	[string]$NikqueName = "v4.5.5-nikque.36",
 	[string]$NikqueSha = "c2d7727c83662f36a3e7a831af63b7c093ad10a7a2101087ea7c6fcc6fe316e4",
 	[long]$NikqueSize = 18912148,
 	[string]$NikqueCommit = "05e04ed80a6e10d35f44bd15ea2911b5ff58c941",
 	[long]$NikqueEvalSize = 13952436,
-	[string]$NewedaxName = "v4.5.5-heath.23",
-	[string]$NewedaxSha = "44c7c3915e697605508e1077bfcfd85906a07842034280b69d54ee473c96e704",
-	[long]$NewedaxSize = 68797758,
-	[string]$NewedaxCommit = "89b18f8866c659e595ef9e0607ec279a83b3ef85",
+	[string]$NewedaxName = "v4.5.5-heath.24",
+	[string]$NewedaxSha = "TODO_HEATH24_ZIP_SHA",
+	[long]$NewedaxSize = "TODO_HEATH24_ZIP_SIZE",
+	[string]$NewedaxCommit = "TODO_HEATH24_COMMIT",
 	[long]$NewedaxEvalSize = 107612578,
+	[long]$NewedaxTiltSize = "TODO_HEATH24_TILT_SIZE",
+	[long]$NewedaxNnSize = "TODO_HEATH24_NN_SIZE",
+	[long]$NewedaxNnloSize = "TODO_HEATH24_NNLO_SIZE",
+	[long]$NewedaxMpcSize = "TODO_HEATH24_MPC_SIZE",
 	[string]$Out = "D:\nikque-gui\dist",
 	[string]$Eng = ""   # the new empty folder the ZIPs are unpacked in (default: $Out\engines-<version>)
 )
@@ -22,9 +26,10 @@ param(
 #   nikque-gui.exe, config.ini (res\default-config.ini), readme.txt, LICENSE.txt, lang\*.txt, manual\ (ja, en, images)
 #   engines\nikque and engines\newedax: wEdax-x86-64-v4.exe, -v3.exe, wEdax-x86-64.exe (exe=auto chooses among them),
 #   data\eval.dat, LICENSE.txt (GPL v3 of the engine) and SOURCE.txt (where the source is).
+#   engines\newedax also has the files Heath reads next to eval.dat: data\eval.dat.tilt, .nn, .nnlo and .mpc.
 # The engines come from the ZIPs of their releases: the SHA-256 and the size of each ZIP are checked against the values
-# of its release. The three x64 executables, bin\data\eval.dat and LICENSE are extracted to a new folder.
-# The eval.dat size and the SHA-256 of each copied file are checked.
+# of its release. The three x64 executables, the eval files in bin\data and LICENSE are extracted to a new folder.
+# The sizes of the eval files and the SHA-256 of each copied file are checked.
 # The GUI is taken from build\Release (build.cmd): the measuring build (NG_MEASURE) is refused.
 #   opening.ini (res\opening.ini: the names of the openings, without note lines).
 # The texts of the GUI (.txt, .ini, .md outside engines\) are written with CRLF, as in the releases before.
@@ -60,18 +65,22 @@ $zip = Join-Path $Out "$name.zip"
 if (-not $Eng) { $Eng = Join-Path $Out "engines-$ver" }
 foreach ($p in $dst, $zip, $Eng) { if (Test-Path $p) { throw "$p is there (made before: not overwritten)" } }
 $Engines = [ordered]@{
-	nikque  = @{ Zip = $NikqueZip; Sha = $NikqueSha; Size = $NikqueSize; EvalSize = $NikqueEvalSize
+	nikque  = @{ Zip = $NikqueZip; Sha = $NikqueSha; Size = $NikqueSize
+		EvalFiles = [ordered]@{ "eval.dat" = $NikqueEvalSize }
 		Title = "Edax (C version, nikque)"; Repo = "https://github.com/Nikque/edax-reversi-AVX"; Tag = $NikqueName; Commit = $NikqueCommit }
-	newedax = @{ Zip = $NewedaxZip; Sha = $NewedaxSha; Size = $NewedaxSize; EvalSize = $NewedaxEvalSize
+	newedax = @{ Zip = $NewedaxZip; Sha = $NewedaxSha; Size = $NewedaxSize
+		EvalFiles = [ordered]@{ "eval.dat" = $NewedaxEvalSize; "eval.dat.tilt" = $NewedaxTiltSize; "eval.dat.nn" = $NewedaxNnSize
+			"eval.dat.nnlo" = $NewedaxNnloSize; "eval.dat.mpc" = $NewedaxMpcSize }
 		Title = "Heath (formerly newedax, C++ version of Edax)"; Repo = "https://github.com/Nikque/Heath"; Tag = $NewedaxName; Commit = $NewedaxCommit }
 }
 $engineFiles = @(
 	@("bin/wEdax-x86-64-v4.exe", "wEdax-x86-64-v4.exe"),
 	@("bin/wEdax-x86-64-v3.exe", "wEdax-x86-64-v3.exe"),
 	@("bin/wEdax-x86-64.exe", "wEdax-x86-64.exe"),
-	@("bin/data/eval.dat", "data\eval.dat"),
 	@("LICENSE", "LICENSE.txt")
 )
+# the files of each engine: those above and its eval files (all needed: a missing one stops the script)
+foreach ($en in $Engines.Values) { $en.Files = $engineFiles + @(foreach ($f in $en.EvalFiles.Keys) { , @("bin/data/$f", "data\$f") }) }
 
 # the ZIPs of the engines: SHA-256 and size, then unpacked
 New-Item -ItemType Directory -Force $Out | Out-Null
@@ -79,7 +88,7 @@ New-Item -ItemType Directory $Eng | Out-Null
 foreach ($k in $Engines.Keys) {
 	$en = $Engines[$k]
 	$z = Get-Item $en.Zip
-	# the ZIP is of the version named (edax-4.5.5-heath.23-64.zip for v4.5.5-heath.23): the values below are of that release
+	# the ZIP is of the version named (edax-4.5.5-heath.24-64.zip for v4.5.5-heath.24): the values below are of that release
 	$ver = $en.Tag -replace '^v', ''
 	if ($z.Name -notmatch ('^edax-' + [regex]::Escape($ver) + '(?:-\d+)?\.zip$')) { throw "$($z.Name) is not the ZIP of $($en.Tag) (give -${k}Name and the values of its release)" }
 	$h = (Get-FileHash -Algorithm SHA256 $z.FullName).Hash.ToLower()
@@ -89,7 +98,7 @@ foreach ($k in $Engines.Keys) {
 	New-Item -ItemType Directory $dir | Out-Null
 	$archive = [IO.Compression.ZipFile]::OpenRead($z.FullName)
 	try {
-		foreach ($p in $engineFiles) {
+		foreach ($p in $en.Files) {
 			$entry = $archive.GetEntry($p[0])
 			if (-not $entry) { throw "$($z.Name) is missing $($p[0])" }
 			$target = Join-Path $dir $p[0]
@@ -97,8 +106,10 @@ foreach ($k in $Engines.Keys) {
 			[IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target)
 		}
 	} finally { $archive.Dispose() }
-	$ev = Get-Item (Join-Path $dir "bin\data\eval.dat")
-	if ($ev.Length -ne $en.EvalSize) { throw "$k\bin\data\eval.dat: $($ev.Length) bytes, not $($en.EvalSize) (not the eval file of this release)" }
+	foreach ($f in $en.EvalFiles.Keys) {
+		$ev = Get-Item (Join-Path $dir "bin\data\$f")
+		if ($ev.Length -ne $en.EvalFiles[$f]) { throw "$k\bin\data\${f}: $($ev.Length) bytes, not $($en.EvalFiles[$f]) (not the eval file of this release)" }
+	}
 	$en.Tree = $dir
 }
 
@@ -123,7 +134,7 @@ function Copy-Engine([string]$folder) {
 	$tree = $x.Tree
 	$edir = Join-Path $dst "engines\$folder"
 	New-Item -ItemType Directory -Force (Join-Path $edir "data") | Out-Null
-	foreach ($p in $engineFiles) { Copy-Item (Join-Path $tree $p[0]) (Join-Path $edir $p[1]) }
+	foreach ($p in $x.Files) { Copy-Item (Join-Path $tree $p[0]) (Join-Path $edir $p[1]) }
 	$text = @(
 		"$($x.Title) $($x.Tag)"
 		""
@@ -137,11 +148,11 @@ function Copy-Engine([string]$folder) {
 		"Commit: $($x.Commit)"
 		"ZIP: $(Split-Path -Leaf $x.Zip)"
 		"ZIP SHA-256: $($x.Sha)"
-		"Files / ファイル: wEdax-x86-64-v4.exe (AVX-512), wEdax-x86-64-v3.exe (AVX2), wEdax-x86-64.exe (other x64 CPUs), data\eval.dat"
+		"Files / ファイル: wEdax-x86-64-v4.exe (AVX-512), wEdax-x86-64-v3.exe (AVX2), wEdax-x86-64.exe (other x64 CPUs), $(@($x.EvalFiles.Keys | ForEach-Object { "data\$_" }) -join ", ")"
 	)
 	[System.IO.File]::WriteAllText((Join-Path $edir "SOURCE.txt"), ($text -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
 	# the copies are the bytes unpacked from the ZIP
-	foreach ($p in $engineFiles) {
+	foreach ($p in $x.Files) {
 		$a = (Get-FileHash -Algorithm SHA256 (Join-Path $tree $p[0])).Hash
 		$b = (Get-FileHash -Algorithm SHA256 (Join-Path $edir $p[1])).Hash
 		if ($a -ne $b) { throw "$folder\$($p[1]) differs from the zip" }
@@ -152,9 +163,10 @@ foreach ($k in $Engines.Keys) { Copy-Engine $k }
 # checks: nothing for tests or measuring, no folder of the build machine in the GUI
 $bad = Get-ChildItem -Recurse $dst | Where-Object { $_.Name -match '^(book\.dat|kept\.txt|config-test.*|.*\.pdb|.*\.log|measure.*)$' -or $_.FullName.Substring($dst.Length) -match '\\_test\\' -or ($_.Name -eq "opening.ini" -and $_.DirectoryName -ne $dst) }
 if ($bad) { throw "files that must not be in the distribution: $($bad.FullName -join ', ')" }
-# the only .dat files: the eval files of the two engines
-$dat = @(Get-ChildItem -Recurse -File $dst -Filter *.dat | ForEach-Object { $_.FullName.Substring($dst.Length + 1) })
-if ($dat.Count -ne 2 -or ($dat | Where-Object { $_ -notmatch '^engines\\(nikque|newedax)\\data\\eval\.dat$' })) { throw ".dat files: $($dat -join ', ')" }
+# the only .dat files (and .dat.<name>): the eval files of the two engines, all of them
+$dat = @(Get-ChildItem -Recurse -File $dst | Where-Object { $_.Name -match '\.dat(\.|$)' } | ForEach-Object { $_.FullName.Substring($dst.Length + 1) })
+$want = @(foreach ($k in $Engines.Keys) { foreach ($f in $Engines[$k].EvalFiles.Keys) { "engines\$k\data\$f" } })
+if (Compare-Object $want $dat) { throw ".dat files: $($dat -join ', ') (wanted: $($want -join ', '))" }
 # the texts of the GUI: CRLF only (no line ending with LF alone)
 foreach ($t in $texts) {
 	$s = [System.Text.Encoding]::Latin1.GetString([System.IO.File]::ReadAllBytes($t.FullName))

@@ -2,10 +2,16 @@
 set -euo pipefail
 
 # Each invocation runs in one fresh export of a pinned engine source tree.
-src=$1 exe=$2 eval_file=$3 problems=$4 evidence=$5
-shift 5
+# <more>: the files the engine reads next to its eval.dat, by the end of their names ("tilt nn nnlo mpc": Heath; "": none).
+# All of them must be there: the engine would run without them, and the profile would not be of its evaluation.
+src=$1 exe=$2 eval_file=$3 problems=$4 evidence=$5 more=$6
+shift 6
 mkdir -p "$src/bin/data" "$evidence"
 cp "$eval_file" "$src/bin/data/eval.dat"
+for k in $more; do
+    [ -s "$eval_file.$k" ] || { echo "No $eval_file.$k" >&2; exit 1; }
+    cp "$eval_file.$k" "$src/bin/data/eval.dat.$k"
+done
 cd "$src/src"
 case $(uname -s) in
     Linux)

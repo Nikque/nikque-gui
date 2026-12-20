@@ -5,6 +5,7 @@
 # The APK holds the screen (Java), libnikquegui.so (the C++ of the GUI), the files of the app as assets (config.ini,
 # opening.ini, readme.txt, LICENSE.txt, lang/, and for each engine data/eval.dat, LICENSE.txt, SOURCE.txt) and the two
 # engines as programs among its native libraries (libedax_nikque.so, libedax_newedax.so: started as child processes).
+# engines/newedax also has the files Heath reads next to eval.dat: data/eval.dat.tilt, .nn, .nnlo and .mpc.
 # Both ABIs use the pinned release source, NDK and an execution profile collected for that ABI.
 # The pinned release ZIPs provide only the evaluation weights and license files.
 # usage: BOOST_DIR=<Boost 1.92> ANDROID_NDK=<NDK> tools/make_dist_android.sh <nikque zip> <newedax zip> <newedax source> <nikque source> <script of the CI>
@@ -20,11 +21,18 @@ NIKQUE_WEIGHT_SHA=f8b2299612d9fa4414157e70e932636e33111c2602d0c2fc382a7d90ef21b7
 NIKQUE_LICENSE_SHA=0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b
 NIKQUE_COMMIT=05e04ed80a6e10d35f44bd15ea2911b5ff58c941
 NIKQUE_EVAL=13952436
-NEWEDAX_TAG=v4.5.5-heath.23
-NEWEDAX_WEIGHT_SHA=6f8ceb1f9d8e8fcfc9c5117ace2b31f5f893ea54336d44e94fd74ee9e9bf1dbc
+NEWEDAX_TAG=v4.5.5-heath.24
+NEWEDAX_WEIGHT_SHA=TODO_HEATH24_EVAL_SHA
+NEWEDAX_TILT_SHA=TODO_HEATH24_TILT_SHA
+NEWEDAX_NN_SHA=TODO_HEATH24_NN_SHA
+NEWEDAX_NNLO_SHA=TODO_HEATH24_NNLO_SHA
+NEWEDAX_MPC_SHA=TODO_HEATH24_MPC_SHA
 NEWEDAX_LICENSE_SHA=8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903
-NEWEDAX_COMMIT=89b18f8866c659e595ef9e0607ec279a83b3ef85
+NEWEDAX_COMMIT=TODO_HEATH24_COMMIT
 NEWEDAX_EVAL=107612578
+# the files Heath reads next to eval.dat (eval.dat.tilt and the others), with their sizes: all needed
+NEWEDAX_MORE="tilt nn nnlo mpc"
+NEWEDAX_MORE_SIZES="tilt:TODO_HEATH24_TILT_SIZE nn:TODO_HEATH24_NN_SIZE nnlo:TODO_HEATH24_NNLO_SIZE mpc:TODO_HEATH24_MPC_SIZE"
 
 VER=$(sed -n 's/^project(nikque_gui VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
 [ -n "$VER" ] || { echo "no version in CMakeLists.txt"; exit 1; }
@@ -48,14 +56,21 @@ mkdir -p "$WORK/n/bin/data" "$WORK/e/bin/data"
 unzip -p "$NZIP" bin/data/eval.dat > "$WORK/n/bin/data/eval.dat"
 unzip -p "$NZIP" LICENSE > "$WORK/n/LICENSE"
 unzip -p "$EZIP" bin/data/eval.dat > "$WORK/e/bin/data/eval.dat"
+for k in $NEWEDAX_MORE; do unzip -p "$EZIP" "bin/data/eval.dat.$k" > "$WORK/e/bin/data/eval.dat.$k"; done
 unzip -p "$EZIP" LICENSE > "$WORK/e/LICENSE"
 [ "$(stat -c %s "$WORK/n/bin/data/eval.dat")" = $NIKQUE_EVAL ] || { echo "nikque eval.dat is not of $NIKQUE_TAG"; exit 1; }
 [ "$(stat -c %s "$WORK/e/bin/data/eval.dat")" = $NEWEDAX_EVAL ] || { echo "newedax eval.dat is not of $NEWEDAX_TAG"; exit 1; }
+for x in $NEWEDAX_MORE_SIZES; do
+	[ "$(stat -c %s "$WORK/e/bin/data/eval.dat.${x%%:*}")" = "${x#*:}" ] || { echo "newedax eval.dat.${x%%:*} is not of $NEWEDAX_TAG"; exit 1; }
+done
 
 # The APK uses only these assets. Verify each byte without depending on the rest of either ZIP.
+# (--strict: a line that is not a SHA-256 is a failure too, not only a warning)
 printf '%s  %s\n' "$NIKQUE_WEIGHT_SHA" "$WORK/n/bin/data/eval.dat" \
     "$NIKQUE_LICENSE_SHA" "$WORK/n/LICENSE" "$NEWEDAX_WEIGHT_SHA" "$WORK/e/bin/data/eval.dat" \
-    "$NEWEDAX_LICENSE_SHA" "$WORK/e/LICENSE" | sha256sum -c
+    "$NEWEDAX_TILT_SHA" "$WORK/e/bin/data/eval.dat.tilt" "$NEWEDAX_NN_SHA" "$WORK/e/bin/data/eval.dat.nn" \
+    "$NEWEDAX_NNLO_SHA" "$WORK/e/bin/data/eval.dat.nnlo" "$NEWEDAX_MPC_SHA" "$WORK/e/bin/data/eval.dat.mpc" \
+    "$NEWEDAX_LICENSE_SHA" "$WORK/e/LICENSE" | sha256sum -c --strict
 
 # Build each engine for each ABI with its own measured Android profile.
 LIBS=$WORK/jnilibs
@@ -66,9 +81,9 @@ ln -s "$BOOST_DIR" "$WORK/nesrc/third_party/boost_1_92_0"
 for abi in arm64-v8a x86_64; do
     mkdir -p "$LIBS/$abi"
     bash tools/android_pgo.sh "$abi" "$WORK/nk" "$WORK/n/bin/data/eval.dat" \
-        "$LIBS/$abi/libedax_nikque.so" "dist/android-pgo/$abi/nikque"
+        "$LIBS/$abi/libedax_nikque.so" "dist/android-pgo/$abi/nikque" ""
     bash tools/android_pgo.sh "$abi" "$WORK/nesrc/ne" "$WORK/e/bin/data/eval.dat" \
-        "$LIBS/$abi/libedax_newedax.so" "dist/android-pgo/$abi/heath"
+        "$LIBS/$abi/libedax_newedax.so" "dist/android-pgo/$abi/heath" "$NEWEDAX_MORE"
 done
 
 # ---- the files of the app (the assets)
@@ -85,14 +100,14 @@ sed -e 's|^; dir= が空.*|; dir= が空：アプリのファイルの engines/n
 grep -q '^\[window\]' "$A/config.ini" && { echo "config.ini has [window] already"; exit 1; }
 printf '%s\n' '[window]' 'bookmarks=0' 'graph=24' >> "$A/config.ini"
 
-source_txt() {  # <title> <repo> <tag> <commit> <how>
+source_txt() {  # <title> <repo> <tag> <commit> <how> [<more files>]
 	printf '%s\n' "$1 $3" "" \
 		"This engine is free software under the GNU General Public License version 3 (LICENSE.txt)." \
 		"It runs as a separate program; nikque GUI (MIT License) starts it and talks to it with text commands." \
 		"このエンジンは GNU GPL v3（LICENSE.txt）の自由なソフトウェアです。別のプログラムとして動き、" \
 		"nikque GUI（MIT）が起動して文字の命令でやりとりします。" "" \
 		"Source / ソース: $2" "Tag / タグ: $3" "Commit: $4" \
-		"Files / ファイル: Android aEdax (in the app as a native library), data/eval.dat" "$5"
+		"Files / ファイル: Android aEdax (in the app as a native library), data/eval.dat${6:-}" "$5"
 }
 mkdir -p "$A/engines/nikque/data" "$A/engines/newedax/data"
 cp "$WORK/n/bin/data/eval.dat" "$A/engines/nikque/data/"
@@ -100,9 +115,11 @@ cp "$WORK/n/LICENSE" "$A/engines/nikque/LICENSE.txt"
 source_txt "Edax (C version, nikque)" https://github.com/Nikque/edax-reversi-AVX $NIKQUE_TAG $NIKQUE_COMMIT \
 	"The executable uses Android PGO from the tagged source. The weight is from the release ZIP. / 実行ファイルはタグのソースから PGO でビルドしました。評価重みは Release の ZIP から取得しました。" > "$A/engines/nikque/SOURCE.txt"
 cp "$WORK/e/bin/data/eval.dat" "$A/engines/newedax/data/"
+for k in $NEWEDAX_MORE; do cp "$WORK/e/bin/data/eval.dat.$k" "$A/engines/newedax/data/"; done
 cp "$WORK/e/LICENSE" "$A/engines/newedax/LICENSE.txt"
 source_txt "Heath (formerly newedax, C++ version of Edax)" https://github.com/Nikque/Heath $NEWEDAX_TAG $NEWEDAX_COMMIT \
-	"The executable uses Android PGO from the tagged source. The 64-slot weight is from the release ZIP. / 実行ファイルはタグのソースから PGO でビルドしました。64 枠の評価重みは Release の ZIP から取得しました。" > "$A/engines/newedax/SOURCE.txt"
+	"The executable uses Android PGO from the tagged source. The 64-slot weight and the four files next to it are from the release ZIP. / 実行ファイルはタグのソースから PGO でビルドしました。64 枠の評価重みと、その隣の 4 つのファイルは、Release の ZIP から取得しました。" \
+	", data/eval.dat.tilt, data/eval.dat.nn, data/eval.dat.nnlo, data/eval.dat.mpc" > "$A/engines/newedax/SOURCE.txt"
 
 # the assets of the APK of the CI: the same, with the script run at the start (a lower level: the emulator is slow)
 cp -R "$WORK/assets" "$WORK/assets-ci"
@@ -135,6 +152,14 @@ for label in nikque newedax; do
         apk="dist/$NAME.apk"
         [ "$abi" != x86_64 ] || apk="dist/$NAME-ci.apk"
         unzip -p "$apk" "lib/$abi/libedax_$label.so" | cmp - "$LIBS/$abi/libedax_$label.so"
+    done
+done
+# the eval files in each APK, byte by byte
+for apk in "dist/$NAME.apk" "dist/$NAME-ci.apk"; do
+    unzip -p "$apk" assets/app/engines/nikque/data/eval.dat | cmp - "$WORK/n/bin/data/eval.dat"
+    unzip -p "$apk" assets/app/engines/newedax/data/eval.dat | cmp - "$WORK/e/bin/data/eval.dat"
+    for k in $NEWEDAX_MORE; do
+        unzip -p "$apk" "assets/app/engines/newedax/data/eval.dat.$k" | cmp - "$WORK/e/bin/data/eval.dat.$k"
     done
 done
 unzip -l "dist/$NAME.apk" | awk 'NR>3 && $4!="" {printf "%12s  %s\n", $1, $4}' | sort -k2 > "dist/$NAME-files.txt"

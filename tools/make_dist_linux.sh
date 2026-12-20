@@ -4,8 +4,9 @@
 # It holds nikque-gui (x86-64, GTK 3), config.ini (res/default-config.ini with the names of Linux in its notes),
 # opening.ini, readme.txt, LICENSE.txt, lang/, manual/, and the two engines in engines/nikque and engines/newedax:
 # lEdax-x86-64-v4, lEdax-x86-64-v3, lEdax-x86-64, data/eval.dat, LICENSE.txt, SOURCE.txt.
+# engines/newedax also has the files Heath reads next to eval.dat: data/eval.dat.tilt, .nn, .nnlo and .mpc.
 # The engines are built with profile-guided optimization here from the sources of the tags of their releases (checked out by the workflow at those tags;
-# the commits are checked), with data/eval.dat of the release ZIPs (checked by their SHA-256 and size):
+# the commits are checked), with the eval files of the release ZIPs (checked by their SHA-256 and size):
 #   nikque: the Linux programs of its release ZIP ask for a newer C library (GLIBC 2.38) than Ubuntu 22.04 has.
 #   newedax: its release ZIP has no engine for Linux.
 # usage: BOOST_DIR=<Boost 1.92> CXX=<g++> tools/make_dist_linux.sh <nikque-gui> <nikque zip> <newedax zip> <newedax source> <nikque source>
@@ -20,11 +21,14 @@ NIKQUE_SHA=c2d7727c83662f36a3e7a831af63b7c093ad10a7a2101087ea7c6fcc6fe316e4
 NIKQUE_SIZE=18912148
 NIKQUE_COMMIT=05e04ed80a6e10d35f44bd15ea2911b5ff58c941
 NIKQUE_EVAL=13952436
-NEWEDAX_TAG=v4.5.5-heath.23
-NEWEDAX_SHA=44c7c3915e697605508e1077bfcfd85906a07842034280b69d54ee473c96e704
-NEWEDAX_SIZE=68797758
-NEWEDAX_COMMIT=89b18f8866c659e595ef9e0607ec279a83b3ef85
+NEWEDAX_TAG=v4.5.5-heath.24
+NEWEDAX_SHA=TODO_HEATH24_ZIP_SHA
+NEWEDAX_SIZE=TODO_HEATH24_ZIP_SIZE
+NEWEDAX_COMMIT=TODO_HEATH24_COMMIT
 NEWEDAX_EVAL=107612578
+# the files Heath reads next to eval.dat (eval.dat.tilt and the others), with their sizes: all needed
+NEWEDAX_MORE="tilt nn nnlo mpc"
+NEWEDAX_MORE_SIZES="tilt:TODO_HEATH24_TILT_SIZE nn:TODO_HEATH24_NN_SIZE nnlo:TODO_HEATH24_NNLO_SIZE mpc:TODO_HEATH24_MPC_SIZE"
 ARCHS="x86-64-v4 x86-64-v3 x86-64"
 
 VER=$(sed -n 's/^project(nikque_gui VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
@@ -68,6 +72,9 @@ unzip -q "$NZIP" -d "$WORK/n"
 unzip -q "$EZIP" -d "$WORK/e"
 [ "$(stat -c %s "$WORK/n/bin/data/eval.dat")" = $NIKQUE_EVAL ] || { echo "nikque eval.dat is not of $NIKQUE_TAG"; exit 1; }
 [ "$(stat -c %s "$WORK/e/bin/data/eval.dat")" = $NEWEDAX_EVAL ] || { echo "newedax eval.dat is not of $NEWEDAX_TAG"; exit 1; }
+for x in $NEWEDAX_MORE_SIZES; do
+	[ "$(stat -c %s "$WORK/e/bin/data/eval.dat.${x%%:*}")" = "${x#*:}" ] || { echo "newedax eval.dat.${x%%:*} is not of $NEWEDAX_TAG"; exit 1; }
+done
 
 # the engines for Linux from the sources of the tags (as the Linux jobs of their build workflows; newedax: 64 slots, its
 # default). The libraries of the compiler are in the programs: they run where the system has older ones.
@@ -77,14 +84,14 @@ for a in $ARCHS; do
 	rm -rf "$WORK/nk-$a"
 	export_source "$NKSRC" $NIKQUE_COMMIT "$WORK/nk-$a"
 	mkdir -p "$WORK/nk-$a/bin"
-	bash tools/train_engine_pgo.sh "$WORK/nk-$a" "lEdax-$a" "$WORK/n/bin/data/eval.dat" "$WORK/problem/fforum-1-19.obf" "$EVIDENCE/nikque/$a" ARCH="$a" COMP=gcc OS=linux CC="$CC -static-libgcc" 		> "$WORK/nk-$a.log" 2>&1 || { tail -40 "$WORK/nk-$a.log"; exit 1; }
+	bash tools/train_engine_pgo.sh "$WORK/nk-$a" "lEdax-$a" "$WORK/n/bin/data/eval.dat" "$WORK/problem/fforum-1-19.obf" "$EVIDENCE/nikque/$a" "" ARCH="$a" COMP=gcc OS=linux CC="$CC -static-libgcc" 		> "$WORK/nk-$a.log" 2>&1 || { tail -40 "$WORK/nk-$a.log"; exit 1; }
 	[ -x "$WORK/nk-$a/bin/lEdax-$a" ] || { echo "no lEdax-$a (nikque)"; tail -40 "$WORK/nk-$a.log"; exit 1; }
 done
 for a in $ARCHS; do
 	rm -rf "$WORK/ne-$a"
 	export_source "$NESRC" $NEWEDAX_COMMIT "$WORK/ne-$a"
 	mkdir -p "$WORK/ne-$a/bin"
-	bash tools/train_engine_pgo.sh "$WORK/ne-$a" "lEdax-$a" "$WORK/e/bin/data/eval.dat" "$WORK/problem/fforum-1-19.obf" "$EVIDENCE/newedax/$a" ARCH="$a" COMP=gcc OS=linux CC="$CXX -static-libstdc++ -static-libgcc" BOOST_DIR="$BOOST_DIR" \
+	bash tools/train_engine_pgo.sh "$WORK/ne-$a" "lEdax-$a" "$WORK/e/bin/data/eval.dat" "$WORK/problem/fforum-1-19.obf" "$EVIDENCE/newedax/$a" "$NEWEDAX_MORE" ARCH="$a" COMP=gcc OS=linux CC="$CXX -static-libstdc++ -static-libgcc" BOOST_DIR="$BOOST_DIR" \
 		> "$WORK/ne-$a.log" 2>&1 || { tail -40 "$WORK/ne-$a.log"; exit 1; }
 	[ -x "$WORK/ne-$a/bin/lEdax-$a" ] || { echo "no lEdax-$a"; tail -40 "$WORK/ne-$a.log"; exit 1; }
 done
@@ -102,14 +109,14 @@ sed -e 's|^; dir= が空.*|; dir= が空：nikque-gui のあるフォルダの e
 	-e 's|^; book= が空.*|; book= が空：エンジンのフォルダの data/book.dat。 / book= empty: data/book.dat of the engine folder.|' \
 	res/default-config.ini > "$DST/config.ini"
 
-source_txt() {  # <title> <repo> <tag> <commit> <how>
+source_txt() {  # <title> <repo> <tag> <commit> <how> [<more files>]
 	printf '%s\n' "$1 $3" "" \
 		"This engine is free software under the GNU General Public License version 3 (LICENSE.txt)." \
 		"It runs as a separate program; nikque GUI (MIT License) starts it and talks to it with text commands." \
 		"このエンジンは GNU GPL v3（LICENSE.txt）の自由なソフトウェアです。別のプログラムとして動き、" \
 		"nikque GUI（MIT）が起動して文字の命令でやりとりします。" "" \
 		"Source / ソース: $2" "Tag / タグ: $3" "Commit: $4" \
-		"Files / ファイル: lEdax-x86-64-v4 (AVX-512), lEdax-x86-64-v3 (AVX2), lEdax-x86-64, data/eval.dat" "$5"
+		"Files / ファイル: lEdax-x86-64-v4 (AVX-512), lEdax-x86-64-v3 (AVX2), lEdax-x86-64, data/eval.dat${6:-}" "$5"
 }
 E=$DST/engines/nikque
 mkdir -p "$E/data"
@@ -126,8 +133,13 @@ for a in $ARCHS; do cp "$WORK/ne-$a/bin/lEdax-$a" "$E/"; done
 cp "$WORK/e/bin/data/eval.dat" "$E/data/"
 cp "$WORK/e/LICENSE" "$E/LICENSE.txt"
 source_txt "Heath (formerly newedax, C++ version of Edax)" https://github.com/Nikque/Heath $NEWEDAX_TAG $NEWEDAX_COMMIT \
-	"The programs are built from the source of the tag (64 slots) for this distribution; data/eval.dat is of the release ZIP of the tag. / プログラムはこの配布物のためにタグのソース（64 枠）から作りました。data/eval.dat はタグの Release の ZIP のものです。" > "$E/SOURCE.txt"
+	"The programs are built from the source of the tag (64 slots) for this distribution; data/eval.dat and the four files next to it are of the release ZIP of the tag. / プログラムはこの配布物のためにタグのソース（64 枠）から作りました。data/eval.dat と、その隣の 4 つのファイルは、タグの Release の ZIP のものです。" \
+	", data/eval.dat.tilt, data/eval.dat.nn, data/eval.dat.nnlo, data/eval.dat.mpc" > "$E/SOURCE.txt"
 cmp "$WORK/e/bin/data/eval.dat" "$E/data/eval.dat"
+for k in $NEWEDAX_MORE; do
+	cp "$WORK/e/bin/data/eval.dat.$k" "$E/data/"
+	cmp "$WORK/e/bin/data/eval.dat.$k" "$E/data/eval.dat.$k"
+done
 chmod +x "$DST"/engines/*/lEdax-*
 
 # the engines run: the first problems of FFO solved by each program this computer's CPU can run

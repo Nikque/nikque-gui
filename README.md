@@ -1,8 +1,8 @@
 # nikque GUI
 
-Windows 版 0.4.13 は、Edax v4.5.5-nikque.36 と Heath（旧名 newedax）v4.5.5-heath.23 を同梱しています。
+Windows 版 0.4.14 は、Edax v4.5.5-nikque.36 と Heath（旧名 newedax）v4.5.5-heath.24 を同梱しています。
 
-The Windows 0.4.13 distribution bundles Edax v4.5.5-nikque.36 and Heath v4.5.5-heath.23 (formerly newedax).
+The Windows 0.4.14 distribution bundles Edax v4.5.5-nikque.36 and Heath v4.5.5-heath.24 (formerly newedax).
 
 [日本語](#日本語) · [English](#english)
 

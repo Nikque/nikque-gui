@@ -4,6 +4,7 @@
 # It holds "nikque GUI.app" (Apple silicon and Intel), config.ini (res/default-config.ini with the names of macOS in its
 # notes), opening.ini, readme.txt, LICENSE.txt, lang/, manual/, and the two engines in engines/nikque and
 # engines/newedax: mEdax-arm64 (Apple silicon), mEdax-x64-modern (Intel), data/eval.dat, LICENSE.txt, SOURCE.txt.
+# engines/newedax also has the files Heath reads next to eval.dat: data/eval.dat.tilt, .nn, .nnlo and .mpc.
 # Both engines use native PGO builds from their pinned source tags.
 # usage: tools/make_dist_mac.sh <app> <nikque zip> <Heath zip>  # requires PGO_MAC_DIR
 #        BOOST_DIR=... tools/make_dist_mac.sh --train <nikque zip> <Heath zip> <Heath src> <nikque src> <output>
@@ -15,11 +16,14 @@ NIKQUE_SHA=c2d7727c83662f36a3e7a831af63b7c093ad10a7a2101087ea7c6fcc6fe316e4
 NIKQUE_SIZE=18912148
 NIKQUE_COMMIT=05e04ed80a6e10d35f44bd15ea2911b5ff58c941
 NIKQUE_EVAL=13952436
-NEWEDAX_TAG=v4.5.5-heath.23
-NEWEDAX_SHA=44c7c3915e697605508e1077bfcfd85906a07842034280b69d54ee473c96e704
-NEWEDAX_SIZE=68797758
-NEWEDAX_COMMIT=89b18f8866c659e595ef9e0607ec279a83b3ef85
+NEWEDAX_TAG=v4.5.5-heath.24
+NEWEDAX_SHA=TODO_HEATH24_ZIP_SHA
+NEWEDAX_SIZE=TODO_HEATH24_ZIP_SIZE
+NEWEDAX_COMMIT=TODO_HEATH24_COMMIT
 NEWEDAX_EVAL=107612578
+# the files Heath reads next to eval.dat (eval.dat.tilt and the others), with their sizes: all needed
+NEWEDAX_MORE="tilt nn nnlo mpc"
+NEWEDAX_MORE_SIZES="tilt:TODO_HEATH24_TILT_SIZE nn:TODO_HEATH24_NN_SIZE nnlo:TODO_HEATH24_NNLO_SIZE mpc:TODO_HEATH24_MPC_SIZE"
 
 VER=$(sed -n 's/^project(nikque_gui VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
 [ -n "$VER" ] || { echo "no version in CMakeLists.txt"; exit 1; }
@@ -43,6 +47,9 @@ unzip -q "$NZIP" -d "$WORK/n"
 unzip -q "$EZIP" -d "$WORK/e"
 [ "$(stat -f %z "$WORK/n/bin/data/eval.dat")" = $NIKQUE_EVAL ] || { echo "nikque eval.dat is not of $NIKQUE_TAG"; exit 1; }
 [ "$(stat -f %z "$WORK/e/bin/data/eval.dat")" = $NEWEDAX_EVAL ] || { echo "newedax eval.dat is not of $NEWEDAX_TAG"; exit 1; }
+for x in $NEWEDAX_MORE_SIZES; do
+	[ "$(stat -f %z "$WORK/e/bin/data/eval.dat.${x%%:*}")" = "${x#*:}" ] || { echo "newedax eval.dat.${x%%:*} is not of $NEWEDAX_TAG"; exit 1; }
+done
 
 if [ "$APP" = --train ]; then
     NESRC=$(cd "$4" && pwd)
@@ -60,14 +67,14 @@ if [ "$APP" = --train ]; then
     esac
     for family in nikque newedax; do
         case $family in
-            nikque) tree=$NKSRC commit=$NIKQUE_COMMIT eval_file=$WORK/n/bin/data/eval.dat compiler=clang ;;
-            newedax) tree=$NESRC commit=$NEWEDAX_COMMIT eval_file=$WORK/e/bin/data/eval.dat compiler=clang++ ;;
+            nikque) tree=$NKSRC commit=$NIKQUE_COMMIT eval_file=$WORK/n/bin/data/eval.dat more="" compiler=clang ;;
+            newedax) tree=$NESRC commit=$NEWEDAX_COMMIT eval_file=$WORK/e/bin/data/eval.dat more=$NEWEDAX_MORE compiler=clang++ ;;
         esac
         stage=$WORK/$family
         mkdir -p "$stage"
         git -C "$tree" archive --format=tar "$commit" | tar -x -C "$stage"
         evidence=$out/$family/$arch
-        bash tools/train_engine_pgo.sh "$stage" "mEdax-$arch" "$eval_file" "$stage/problem/fforum-1-19.obf" "$evidence" \
+        bash tools/train_engine_pgo.sh "$stage" "mEdax-$arch" "$eval_file" "$stage/problem/fforum-1-19.obf" "$evidence" "$more" \
             ARCH="$arch" COMP=clang OS=osx CC="$compiler -arch $cpu" BOOST_DIR="$BOOST_DIR"
         printf '%s\n' "$commit" > "$evidence/source-commit.txt"
         lipo "$stage/bin/mEdax-$arch" -verify_arch "$cpu"
@@ -110,14 +117,14 @@ sed -e 's|^; dir= が空.*|; dir= が空：nikque GUI.app のあるフォルダ�
 	-e 's|^; book= が空.*|; book= が空：エンジンのフォルダの data/book.dat。 / book= empty: data/book.dat of the engine folder.|' \
 	res/default-config.ini > "$DST/config.ini"
 
-source_txt() {  # <title> <repo> <tag> <commit> <how>
+source_txt() {  # <title> <repo> <tag> <commit> <how> [<more files>]
 	printf '%s\n' "$1 $3" "" \
 		"This engine is free software under the GNU General Public License version 3 (LICENSE.txt)." \
 		"It runs as a separate program; nikque GUI (MIT License) starts it and talks to it with text commands." \
 		"このエンジンは GNU GPL v3（LICENSE.txt）の自由なソフトウェアです。別のプログラムとして動き、" \
 		"nikque GUI（MIT）が起動して文字の命令でやりとりします。" "" \
 		"Source / ソース: $2" "Tag / タグ: $3" "Commit: $4" \
-		"Files / ファイル: mEdax-arm64 (Apple silicon), mEdax-x64-modern (Intel), data/eval.dat" "$5"
+		"Files / ファイル: mEdax-arm64 (Apple silicon), mEdax-x64-modern (Intel), data/eval.dat${6:-}" "$5"
 }
 E=$DST/engines/nikque
 mkdir -p "$E/data"
@@ -134,8 +141,13 @@ copy_engine newedax "$NEWEDAX_COMMIT"
 cp "$WORK/e/bin/data/eval.dat" "$E/data/"
 cp "$WORK/e/LICENSE" "$E/LICENSE.txt"
 source_txt "Heath (formerly newedax, C++ version of Edax)" https://github.com/Nikque/Heath $NEWEDAX_TAG $NEWEDAX_COMMIT \
-	"The programs use native PGO builds from the tagged source (64 slots); data/eval.dat is of the release ZIP of the tag. / 実行ファイルはタグのソース（64 枠）から PGO でビルドしました。data/eval.dat はタグの Release の ZIP のものです。" > "$E/SOURCE.txt"
+	"The programs use native PGO builds from the tagged source (64 slots); data/eval.dat and the four files next to it are of the release ZIP of the tag. / 実行ファイルはタグのソース（64 枠）から PGO でビルドしました。data/eval.dat と、その隣の 4 つのファイルは、タグの Release の ZIP のものです。" \
+	", data/eval.dat.tilt, data/eval.dat.nn, data/eval.dat.nnlo, data/eval.dat.mpc" > "$E/SOURCE.txt"
 cmp "$WORK/e/bin/data/eval.dat" "$E/data/eval.dat"
+for k in $NEWEDAX_MORE; do
+	cp "$WORK/e/bin/data/eval.dat.$k" "$E/data/"
+	cmp "$WORK/e/bin/data/eval.dat.$k" "$E/data/eval.dat.$k"
+done
 chmod +x "$DST"/engines/*/mEdax-*
 
 # the engines run: the first problems of FFO solved by each (on this Mac's own kind of CPU)
