@@ -28,7 +28,7 @@ NEWEDAX_COMMIT=TODO_HEATH24_COMMIT
 NEWEDAX_EVAL=107612578
 # the files Heath reads next to eval.dat (eval.dat.tilt and the others), with their sizes: all needed
 NEWEDAX_MORE="tilt nn nnlo mpc"
-NEWEDAX_MORE_SIZES="tilt:TODO_HEATH24_TILT_SIZE nn:TODO_HEATH24_NN_SIZE nnlo:TODO_HEATH24_NNLO_SIZE mpc:TODO_HEATH24_MPC_SIZE"
+NEWEDAX_MORE_SIZES="tilt:688572 nn:56698316 nnlo:56698316 mpc:1375"
 ARCHS="x86-64-v4 x86-64-v3 x86-64"
 
 VER=$(sed -n 's/^project(nikque_gui VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)

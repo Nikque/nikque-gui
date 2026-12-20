@@ -143,7 +143,8 @@ Switch with Engine → nikque type / Heath type (formerly newedax).
 
 - The first start uses the Heath type. Up to 0.4.0, it was the nikque type.
 - The type you choose is saved in `config.ini` and used at the next start.
-- Both engines have the same book analysis commands and give the same results.
+- Both engines have the same book analysis commands. Heath heath.24 corrects the scores of midgame leaves by 1 disc before comparing them, so its results can differ from those of nikque. With `book-leaf-parity = off` in the `config.ini` next to the engine's executable, it compares them without the correction.
+- Before you use a book made with heath.23 or earlier, or with nikque, in heath.24, run Learning → Recompute the values (book negamax) once. This brings the scores of the positions and links into line with the comparison of heath.24.
 - From newedax.13 on, Heath uses a newly trained evaluation function (64 slots). Its `eval.dat` is about 108 MB. It is a different file from the `eval.dat` of nikque.
 - heath.24 also reads `eval.dat.tilt`, `eval.dat.nn`, `eval.dat.nnlo` and `eval.dat.mpc` next to `eval.dat`.
 - Use the `eval.dat` and these four files from the release of the same version as the Heath engine.
@@ -151,7 +152,7 @@ Switch with Engine → nikque type / Heath type (formerly newedax).
   - Without the four files, the engine runs, but its evaluation is not that of heath.24. No message is shown.
   - If you replace only `eval.dat` and leave the four files, the engine does not start.
   - If `eval=` in `config.ini` points to an `eval.dat` from eval2 or nikque, the engine runs, but its evaluation is wrong. The GUI then shows a message ([12. Troubleshooting](12-troubleshooting.md)).
-- The 48-slot build is not included. It is `edax-4.5.5-heath.24-48.zip` in the Heath release. To use it:
+- The 48-slot build is not included. The last one is `edax-4.5.5-heath.23-48.zip` in the v4.5.5-heath.23 release of Heath. To use it:
   1. Unpack that ZIP into another folder.
   2. In `config.ini`, write its `bin` folder in `dir=` of `[newedax]`. `[newedax]` holds the Heath settings.
 

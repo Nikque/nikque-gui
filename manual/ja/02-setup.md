@@ -143,7 +143,8 @@
 
 - 初めて起動したときは Heath 系です。0.4.0 までは nikque 系でした。
 - 選んだ系列は `config.ini` に保存され、次の起動でも使われます。
-- どちらも同じ book の解析のコマンドを持ち、同じ結果を返します。
+- どちらも同じ book の解析のコマンドを持ちます。Heath の heath.24 は、中盤の Leaf の評価値を 1 石直してから比べるので、nikque と結果が変わることがあります。エンジンの実行ファイルの隣の `config.ini` に `book-leaf-parity = off` と書くと、直さずに比べます。
+- heath.23 までや nikque で作った book を heath.24 で使い始めるときは、「学習」→「評価値を再計算する（book negamax）」を 1 度実行してください。局面と Link の評価値が、heath.24 の比べ方にそろいます。
 - Heath は、newedax.13 から、新しく学習し直した評価関数（64 枠）を使います。その `eval.dat` は約 108 MB です。nikque の `eval.dat` とは別のものです。
 - heath.24 は、`eval.dat` と同じ場所にある `eval.dat.tilt`・`eval.dat.nn`・`eval.dat.nnlo`・`eval.dat.mpc` も読みます。
 - Heath の `eval.dat` とこの 4 つのファイルは、エンジンと同じ版の配布の ZIP に入っているものを使ってください。
@@ -151,7 +152,7 @@
   - 4 つのファイルが無いと、エンジンは動きますが、評価が heath.24 のものになりません。このときは、メッセージは出ません。
   - 4 つのファイルを残したまま `eval.dat` だけを別のものに替えると、エンジンは起動しません。
   - `config.ini` の `eval=` で eval2・nikque の `eval.dat` を読ませると、エンジンは動きますが、評価が正しくありません。そのときは、GUI がメッセージで知らせます（[12. 困ったときは](12-troubleshooting.md)）。
-- 48 枠の版は付いていません。Heath の Release の `edax-4.5.5-heath.24-48.zip` です。使うときは、次のようにします。
+- 48 枠の版は付いていません。最後の 48 枠の版は、Heath の v4.5.5-heath.23 の Release の `edax-4.5.5-heath.23-48.zip` です。使うときは、次のようにします。
   1. その ZIP を、別のフォルダに展開します。
   2. `config.ini` の `[newedax]` の `dir=` に、展開した `bin` のフォルダを書きます。`[newedax]` は Heath の設定です。
 

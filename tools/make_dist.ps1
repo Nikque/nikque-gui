@@ -15,10 +15,10 @@ param(
 	[long]$NewedaxSize = "TODO_HEATH24_ZIP_SIZE",
 	[string]$NewedaxCommit = "TODO_HEATH24_COMMIT",
 	[long]$NewedaxEvalSize = 107612578,
-	[long]$NewedaxTiltSize = "TODO_HEATH24_TILT_SIZE",
-	[long]$NewedaxNnSize = "TODO_HEATH24_NN_SIZE",
-	[long]$NewedaxNnloSize = "TODO_HEATH24_NNLO_SIZE",
-	[long]$NewedaxMpcSize = "TODO_HEATH24_MPC_SIZE",
+	[long]$NewedaxTiltSize = 688572,
+	[long]$NewedaxNnSize = 56698316,
+	[long]$NewedaxNnloSize = 56698316,
+	[long]$NewedaxMpcSize = 1375,
 	[string]$Out = "D:\nikque-gui\dist",
 	[string]$Eng = ""   # the new empty folder the ZIPs are unpacked in (default: $Out\engines-<version>)
 )

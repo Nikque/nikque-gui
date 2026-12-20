@@ -48,6 +48,8 @@ GUI は MIT ライセンスです。エンジン（Edax nikque・Heath）は GPL
   4 つのファイルを残したまま eval.dat だけを別のものに替えると、エンジンは起動しません。
   config.ini の eval= で eval2・nikque の eval.dat を読ませると、エンジンは動きますが、評価が正しくありません。
   そのときは、GUI がメッセージで知らせます。
+- heath.23 までや nikque で作った book を heath.24 で使い始めるときは、「学習」→「評価値を再計算する
+  （book negamax）」を 1 度実行してください（説明書の「2. 置き方と起動」）。
 - heath.20 は、エンジン 1 つで約 160〜275 MB のメモリを使います。heath.24 は、さらに eval.dat.nn と
   eval.dat.nnlo の約 115 MB を読み込みます（説明書の「2. 置き方と起動」）。
 - すでにあるエンジンのフォルダを使うときは、config.ini の [nikque]・[newedax] の dir= で指します。
@@ -275,6 +277,8 @@ The GUI is under the MIT License. The engines (Edax nikque, Heath) are GPL and r
   If you replace only eval.dat and leave the four files, the engine does not start.
   If eval= in config.ini points to an eval.dat from eval2 or nikque, the engine runs, but its evaluation is
   wrong. The GUI then shows a message.
+- Before you use a book made with heath.23 or earlier, or with nikque, in heath.24, run "Learning" >
+  "Recompute the values (book negamax)" once (manual, "2. Setting up").
 - One heath.20 engine uses about 160 to 275 MB of memory. heath.24 also loads eval.dat.nn and eval.dat.nnlo,
   about 115 MB (manual, "2. Setting up").
 - To use engine folders you already have, point to them with dir= in [nikque] and [newedax] of config.ini.
@@ -436,6 +440,7 @@ GUI 为 MIT 许可。引擎（Edax nikque、Heath）为 GPL，作为独立程序
   heath.24 的 eval.dat 是新文件，与 heath.23 以前的 eval.dat 不同。没有这 4 个文件时，引擎仍会运行，但评估不是 heath.24 的评估。
   保留这 4 个文件而只替换 eval.dat 时，引擎无法启动。用 config.ini 的 eval= 读取 eval2、nikque 的 eval.dat 时，
   引擎仍会运行，但评估不正确（GUI 会以消息提示）。
+- 在 heath.24 中开始使用由 heath.23 以前或 nikque 生成的 book 时，请先执行一次「学习」→「整理评价值（book negamax）」（说明书「2.」）。
 - heath.20 每个引擎约使用 160～275 MB 内存。heath.24 还会读入 eval.dat.nn 与 eval.dat.nnlo，约 115 MB（说明书「2.」）。
 - 使用已有的引擎文件夹时，在 config.ini 的 [nikque]、[newedax]（Heath 的设置）的 dir= 指定。GUI 需要 v4.5.5-nikque.19、newedax.4 以后的
   book 分析命令（book moveinfo 等）；旧版本时上方栏显示「无 book 分析（旧引擎）」，不显示 book 值、树与 book 标签页。
@@ -494,6 +499,7 @@ GUI 為 MIT 授權。引擎（Edax nikque、Heath）為 GPL，作為獨立程式
   heath.24 的 eval.dat 是新檔案，與 heath.23 以前的 eval.dat 不同。沒有這 4 個檔案時，引擎仍會執行，但評估不是 heath.24 的評估。
   保留這 4 個檔案而只替換 eval.dat 時，引擎無法啟動。用 config.ini 的 eval= 讀取 eval2、nikque 的 eval.dat 時，
   引擎仍會執行，但評估不正確（GUI 會以訊息提示）。
+- 在 heath.24 中開始使用由 heath.23 以前或 nikque 產生的 book 時，請先執行一次「學習」→「整理評價值（book negamax）」（說明書「2.」）。
 - heath.20 每個引擎約使用 160～275 MB 記憶體。heath.24 還會讀入 eval.dat.nn 與 eval.dat.nnlo，約 115 MB（說明書「2.」）。
 - 使用已有的引擎資料夾時，在 config.ini 的 [nikque]、[newedax]（Heath 的設定）的 dir= 指定。GUI 需要 v4.5.5-nikque.19、newedax.4 以後的
   book 分析命令（book moveinfo 等）；舊版本時上方列顯示「無 book 分析（舊引擎）」，不顯示 book 值、樹與 book 分頁。
