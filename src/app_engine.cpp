@@ -873,6 +873,7 @@ void App::on_engine(WPARAM tag, LPARAM event)
 			if (role == 3) com_thinking_ = com_pondering_ = com_accept_ = false;
 			else cmp_busy_ = cmp_accept_ = false;
 		}
+		script_look();
 		return;
 	}
 	for (const std::string &line : lines) {
@@ -1216,6 +1217,7 @@ void App::on_engine(WPARAM tag, LPARAM event)
 		update_animation_timer();
 		invalidate();
 	}
+	script_look();
 }
 
 // Another book for the main engine (the menu, the recent books, a file dropped on the window).

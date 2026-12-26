@@ -607,6 +607,17 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 	return bad("script.unknown");
 }
 
+void App::script_look()
+{
+	// (the other waits end with a message of their own)
+	if (script_wait_ != ScriptWait::Analysis && script_wait_ != ScriptWait::Game && script_wait_ != ScriptWait::Com) return;
+	// (an answer still to come, as the counts of the position or the points of the graph, has until the timer looks)
+	for (const int id : {book_id_, values_id_, count_id_, levels_id_, best_id_, missing_id_, graph_id_})
+		if (id) return;
+	if (hint_busy_ || cmp_busy_ || com_thinking_ || script_waiting()) return;
+	schedule_script();
+}
+
 void App::schedule_script()
 {
 	if (!script_.empty() || script_wait_ != ScriptWait::None) post(WM_SCRIPT);

@@ -990,6 +990,7 @@ public:
 	// ---- app_script.cpp: the command scripts
 	void run_script_file(const std::wstring &file, int depth);
 	void pump_script();
+	void script_look();      // after the lines of an engine: when all that was asked has come, the script goes on at once
 	void schedule_script();  // pump_script later, from the message loop (never inside the reading of an engine's answers)
 	bool script_command(const std::string &line, int depth, std::wstring *error);
 	bool script_waiting() const;
