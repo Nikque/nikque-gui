@@ -707,6 +707,9 @@ public:
 	// answering meanwhile
 	bool frame_waits_ = false;       // the whole window
 	bool anim_frame_waits_ = false;  // the moving squares
+	bool log_frame_waits_ = false;   // the log row
+	bool progress_changed_ = false;  // the progress of the learning in the log row, by the lines of the engine being read
+	bool lines_wait_ = false;        // lines of the learning came while its progress waits for the screen: read after it
 	std::chrono::steady_clock::time_point t0_ = std::chrono::steady_clock::now();
 	bool active_ = true;
 	int anim_fps_ = 20;        // frames a second of the moving effects (config.ini [view] fps, 5..60)
@@ -724,6 +727,7 @@ public:
 	void paint();
 	void paint_animation();
 	void paint_bar();  // the bar at the top alone (the clock of a game each second)
+	void paint_log();  // the log row alone (the progress of the learning: up to thousands of lines a second)
 	void frame_came();  // WM_FRAME
 	void invalidate() { invalidate_window(hwnd_); }
 	void update_animation_timer();

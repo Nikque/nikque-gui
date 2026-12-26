@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <utility>
 
 #include "lang.h"
 #include "measure.h"
@@ -834,7 +835,7 @@ void App::paint()
 		frame_waits_ = true;
 		return;
 	}
-	frame_waits_ = anim_frame_waits_ = false;
+	frame_waits_ = anim_frame_waits_ = log_frame_waits_ = false;
 	measure::Frame mf(true);
 	sync_record_box();
 	compute_line();
@@ -852,8 +853,17 @@ void App::paint()
 
 void App::frame_came()
 {
-	if (frame_waits_) invalidate();
-	else if (anim_frame_waits_) paint_animation();
+	if (std::exchange(lines_wait_, false)) {
+		const bool progress = std::exchange(log_frame_waits_, false);
+		on_engine(engine_tag(0, eng_[0].generation), 0);
+		if (progress && !log_frame_waits_ && gfx_.frame_ready(WM_FRAME)) paint_log();  // (not drawn by those lines)
+	}
+	if (frame_waits_) {
+		invalidate();
+		return;
+	}
+	if (anim_frame_waits_) paint_animation();
+	if (log_frame_waits_) paint_log();
 }
 
 void App::paint_animation()
@@ -898,6 +908,22 @@ void App::paint_bar()
 	std::vector<RectF> dirty{lay_.bar};
 	gfx_.dc()->push_clip(lay_.bar);
 	draw_bar(*this);
+	gfx_.dc()->pop_clip();
+	gfx_.end_frame(&dirty);
+}
+
+void App::paint_log()
+{
+	log_frame_waits_ = false;
+	if (frame_waits_ || !gfx_.ready() || window_minimized(hwnd_)) return;  // (the whole window is drawn next)
+	if (!gfx_.frame_ready(WM_FRAME)) {
+		log_frame_waits_ = true;
+		return;
+	}
+	if (!gfx_.begin_frame()) return;
+	std::vector<RectF> dirty{lay_.log};
+	gfx_.dc()->push_clip(lay_.log);
+	draw_log(*this);
 	gfx_.dc()->pop_clip();
 	gfx_.end_frame(&dirty);
 }

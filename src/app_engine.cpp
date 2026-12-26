@@ -1,6 +1,7 @@
 // The engines: the main one reads the book (book analyses), the search one reads no book (hint).
 // A request is sent once per position; answers are kept in the cache, so a position seen again is shown at once.
 #include <cstdio>
+#include <utility>
 
 #include "app.h"
 #include "lang.h"
@@ -826,6 +827,12 @@ void App::on_engine(WPARAM tag, LPARAM event)
 	if (role > 4) return;
 	EngineSlot &s = eng_[role];
 	if (static_cast<unsigned>(tag >> 3) != s.generation) return;  // from a process closed before
+	// A learning gives up to thousands of lines a second. Those that come while the progress read last waits for the
+	// screen are read together after it (frame_came); the engine gives no other message until its lines are taken.
+	if (role == 0 && !ended && learning_ && log_frame_waits_) {
+		lines_wait_ = true;
+		return;
+	}
 	if (event == 2) {
 		if (!s.alive) return;
 		log(lang::f("log.engine_lost", {lang::t(kRoleNames[role])}));
@@ -1217,6 +1224,7 @@ void App::on_engine(WPARAM tag, LPARAM event)
 			com_think();
 		}
 	}
+	if (std::exchange(progress_changed_, false) && !changed) paint_log();
 	if (changed) {
 		update_animation_timer();
 		invalidate();

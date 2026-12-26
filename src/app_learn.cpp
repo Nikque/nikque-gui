@@ -250,7 +250,7 @@ void App::learning_line(const std::string &line)
 		                    line.find("did not end") != std::string::npos || line.find("learned to its end") != std::string::npos ||
 		                    line.starts_with("WARNING") || line.find("ERROR") != std::string::npos;
 		if (result) log(engine_text(line));
-		else invalidate();
+		else progress_changed_ = true;  // (drawn after the lines: on_engine)
 		return;
 	}
 	log(lang::t("engine.main") + L": " + engine_text(line));

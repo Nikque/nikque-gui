@@ -3617,6 +3617,45 @@ static void test_frame_waits()
 	DestroyWindow(a->hwnd_);
 }
 
+// The progress of a learning is drawn in the log row alone, and the lines that come while it waits for the screen are read
+// after it: the last one is shown, and the end of the learning is not missed.
+static void test_learning_progress()
+{
+	auto a = make_app();
+	DestroyWindow(a->hwnd_);
+	a->hwnd_ = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 600, 400, nullptr, nullptr, nullptr, nullptr);
+	CHECK(a->gfx_.init(a->hwnd_));
+	a->gfx_.resize();
+	a->layout();
+	a->paint();
+	start_engine(*a);
+	a->learning_ = true;
+	a->learn_cmd_ = "book correct";
+	a->learn_end_id_ = 77;
+	int sent = 0;
+	const ULONGLONG end = GetTickCount64() + 10000;
+	// the lines alone, without the messages of the screen
+	while (!a->lines_wait_ && GetTickCount64() < end) {
+		a->eng_[0].proc.send("!Correcting solved positions..." + std::to_string(++sent) + "\n");
+		MSG m{};
+		while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) a->on_engine(m.wParam, m.lParam);
+	}
+	CHECK(a->lines_wait_ && a->log_frame_waits_ && !a->frame_waits_);
+	a->eng_[0].proc.send("!Correcting solved positions...the last\n");
+	auto pump = [&] {
+		MSG m{};
+		while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) a->on_engine(m.wParam, m.lParam);
+		pump_app(*a);
+	};
+	while (a->learn_progress_.find(L"the last") == std::wstring::npos && GetTickCount64() < end) pump();
+	CHECK(a->learn_progress_.find(L"the last") != std::wstring::npos && a->learning_);
+	a->eng_[0].proc.send("!echo: \"M77\" is not on or off; ignored\n");
+	while (a->learning_ && GetTickCount64() < end) pump();
+	CHECK(!a->learning_);
+	a->eng_[0].proc.close(0);
+	DestroyWindow(a->hwnd_);
+}
+
 // The record tab in a small window: the wheel brings the rows of the last moves into the rows drawn, and back to the
 // first move (the rows drawn are those that a click goes to).
 static void test_record_scroll()
@@ -3879,6 +3918,7 @@ int main(int argc, char **argv)
 	test_script_goes_on();
 	test_engines_end_together();
 	test_frame_waits();
+	test_learning_progress();
 	std::printf("%s\n", "test_hits_next_prev");
 	test_hits_next_prev();
 	std::printf("%s\n", "test_requests_wait_for_book");
