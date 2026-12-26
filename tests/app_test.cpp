@@ -1951,8 +1951,8 @@ static void test_continue_learning()
 	// the file is loaded first ("book load", then a marker): the learning goes on when it is said loaded
 	auto wait_load = [&] {
 		for (const ULONGLONG end = GetTickCount64() + 10000; a->load_wait_.end_id && GetTickCount64() < end; Sleep(1)) {
-			MSG m{};
-			while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) a->on_engine(m.wParam, m.lParam);
+			// (no further than the answer: the engine of the test ends the learning at once)
+			for (MSG m{}; a->load_wait_.end_id && PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE);) a->on_engine(m.wParam, m.lParam);
 		}
 		CHECK(a->load_wait_.end_id == 0);
 		play_timer(*a, kTimerLoadBox);  // (the box comes after the lines of the engine are read)
