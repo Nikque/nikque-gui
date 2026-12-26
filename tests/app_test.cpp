@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <share.h>
 #include <string>
 #include <thread>
@@ -3478,6 +3479,144 @@ static void test_tree_kept()
 	a->eng_[0].alive = false;
 }
 
+// The next position of the tree to ask for is the first open node seen (every node above it open) whose answer has not
+// come, in the order of the nodes: the same as looked for node by node from the root.
+static void test_tree_next()
+{
+	auto a = make_app();
+	a->use_book_ = true;
+	a->tree_set_ = true;
+	std::mt19937 r(7);
+	std::vector<std::vector<int>> nodes{{}};
+	a->tree_open_ = {{std::vector<int>{}}};
+	while (nodes.size() < 150) {
+		std::vector<int> path = nodes[r() % nodes.size()];
+		const Position p = a->tree_position(path);
+		u64 m = p.moves();
+		if (!m || path.size() > 12) continue;
+		for (int k = static_cast<int>(r() % std::popcount(m)); k > 0; --k) m &= m - 1;
+		path.push_back(std::countr_zero(m));
+		if (a->tree_open_.insert(path).second) nodes.push_back(path);
+	}
+	for (int k = 0; k < 20; ++k) a->tree_open_.erase(nodes[1 + r() % (nodes.size() - 1)]);  // (nodes left open under closed ones)
+	a->tree_open_.insert({parse_square("f5"), parse_square("a1"), parse_square("f6")});     // (moves that cannot be played)
+	a->tree_open_.insert({parse_square("f5"), parse_square("a1")});
+	a->tree_open_.insert({parse_square("f5")});
+	auto expected = [&](bool values) -> std::optional<Position> {
+		for (const auto &path : a->tree_open_) {
+			if (!a->tree_visible(path)) continue;
+			const Position p = a->tree_position(path);
+			if (p.game_over()) continue;
+			const PosInfo *info = std::as_const(a->cache_).peek(p);
+			if (!info || (values ? !info->values_done : !info->book_done)) return p;
+		}
+		return std::nullopt;
+	};
+	int asked = 0;
+	for (std::optional<Position> p; (p = expected(true)); ++asked) {
+		CHECK(a->tree_next_wanted(true) == p);
+		PosInfo &info = a->cache_.get(*p);
+		info.set_book_params(a->book_params());
+		info.values_done = true;
+		if (asked % 3) info.book_done = true;
+		CHECK(a->tree_next_wanted(false) == expected(false));
+	}
+	CHECK(asked > 50 && !a->tree_next_wanted(true));
+}
+
+// The engines without the book get an empty book (the start position alone), which they read at once: one not there they
+// make, with a search of the start position at their level.
+static void test_empty_book()
+{
+	auto a = make_app();
+	const std::wstring file = path_join(a->temp_dir_, L"nobook-test.dat");
+	delete_file(file);
+	CHECK(a->nobook_args(L"nobook-test.dat", false) && !path_exists(file));  // (left to the engine)
+	const auto args = a->nobook_args(L"nobook-test.dat");
+	CHECK(args == a->nobook_args(L"nobook-test.dat", false));  // (the same options)
+	CHECK(file_size(file) == 84);
+	BookFile book;
+	CHECK(book.open(file));
+	const auto start = book.find(Position{});
+	CHECK(start && start->leaf != kNoMove && !book.find(Position{}.play(parse_square("f5"))));
+	book.close();
+	CHECK(write_file(file, "kept") && a->nobook_args(L"nobook-test.dat") && file_size(file) == 4);  // (one there stays)
+	delete_file(file);
+}
+
+// A script that waits for the analysis goes on when the last answer has come, not only when its timer looks; an answer
+// still to come (here the count of the positions) leaves it to the timer.
+static void test_script_goes_on()
+{
+	auto a = make_app();
+	a->show_eval_ = a->use_book_ = a->count_ = true;
+	start_engine(*a);
+	std::wstring err;
+	CHECK(a->script_command("wait 60", 1, &err));
+	a->kill_timer(kTimerScript);
+	a->position_changed();
+	answer_values(*a);
+	CHECK(a->book_id_ && a->count_id_);
+	feed(*a, "!@end id=" + std::to_string(a->book_id_) + " ms=0\n");
+	pump_app(*a);
+	CHECK(a->count_id_ && a->script_wait_ == App::ScriptWait::Analysis && !a->script_waiting());  // (what the timer looks at has come)
+	feed(*a, "!@end id=" + std::to_string(a->count_id_) + " ms=0\n");
+	pump_app(*a);
+	CHECK(a->script_wait_ == App::ScriptWait::None);
+}
+
+// Engines that do not end by themselves are waited for together: 2 seconds, not 2 seconds each.
+static void test_engines_end_together()
+{
+	auto a = make_app();
+	for (int role = 1; role < 5; ++role) CHECK(a->eng_[role].proc.start(self, L"--engine deaf", a->temp_dir_, nullptr, 0, 0, nullptr));
+	const ULONGLONG t0 = GetTickCount64();
+	bool ended = false;
+	a->stop_engines([&] { ended = true; });
+	const ULONGLONG ms = GetTickCount64() - t0;
+	CHECK(ended && ms >= 1500 && ms < 5000);
+	for (const EngineSlot &s : a->eng_) CHECK(!s.proc.running());
+}
+
+// A drawing asked before the last frame has gone to the screen does not hold the window: it is done after it (WM_FRAME).
+static void test_frame_waits()
+{
+	auto a = make_app();
+	DestroyWindow(a->hwnd_);
+	a->hwnd_ = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 600, 400, nullptr, nullptr, nullptr, nullptr);
+	CHECK(a->gfx_.init(a->hwnd_));
+	a->gfx_.resize();
+	a->layout();
+	a->paint();
+	CHECK(!a->frame_waits_);  // (the first frame is drawn at once)
+	for (int k = 0; k < 100 && !a->frame_waits_; ++k) a->paint();
+	CHECK(a->frame_waits_);
+	const ULONGLONG t0 = GetTickCount64();
+	for (int k = 0; k < 100; ++k) a->paint();
+	CHECK(GetTickCount64() - t0 < 500);  // (100 frames shown one after the other take 1.6 seconds at 60 a second)
+	bool ready = false;
+	for (const ULONGLONG end = GetTickCount64() + 3000; !ready && GetTickCount64() < end; Sleep(1)) {
+		pump_app(*a);
+		ready = a->gfx_.frame_ready(WM_FRAME);
+	}
+	CHECK(ready);
+	a->paint();
+	CHECK(!a->frame_waits_);
+	// a change of the size: drawn at once
+	SetWindowPos(a->hwnd_, nullptr, 0, 0, 640, 420, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+	a->gfx_.resize();
+	a->layout();
+	a->paint();
+	CHECK(!a->frame_waits_);
+	// the same text has the same width when it is found again, also after the fonts were made again
+	Gfx &gx = a->gfx_;
+	const float w = gx.text_width(L"f5d6", gx.text(14, false));
+	CHECK(w > 0 && gx.text_width(L"f5d6", gx.text(14, false)) == w && gx.text_width(L"f5d6", gx.text(28, false)) > w);
+	gx.clear_fonts();
+	CHECK(gx.text_width(L"f5d6", gx.text(14, false)) == w);
+	DestroyWindow(a->hwnd_);
+}
+
 // The record tab in a small window: the wheel brings the rows of the last moves into the rows drawn, and back to the
 // first move (the rows drawn are those that a click goes to).
 static void test_record_scroll()
@@ -3735,6 +3874,11 @@ int main(int argc, char **argv)
 	test_record_scroll();
 	std::printf("%s\n", "test_tree_kept");
 	test_tree_kept();
+	test_tree_next();
+	test_empty_book();
+	test_script_goes_on();
+	test_engines_end_together();
+	test_frame_waits();
 	std::printf("%s\n", "test_hits_next_prev");
 	test_hits_next_prev();
 	std::printf("%s\n", "test_requests_wait_for_book");
