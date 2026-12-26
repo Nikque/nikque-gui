@@ -16,6 +16,7 @@
 #include <atomic>
 #endif
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -115,6 +116,9 @@ public:
 	void prepare_glow(std::wstring_view text, float em, const Color &color, float radius, Face face = Face::Number);
 	const Glow *glow(std::wstring_view text, float em, const Color &color, float radius,
 	                 Face face = Face::Number) const;
+	// a small picture that fills `r` and stays the same as long as `key` does: drawn by `draw` the first time, then kept
+	// (Windows; the other systems draw it each time)
+	void draw_picture(const std::wstring &key, const RectF &r, const std::function<void()> &draw);
 	// unit shapes: 4-point sparkle, 5-point star, heart (about 1 wide, centered on 0,0)
 	Geometry *sparkle() const;
 	Geometry *star() const;
@@ -171,7 +175,41 @@ private:
 	ComPtr<ID2D1Geometry> paw_;
 	ComPtr<ID2D1PathGeometry> rays_;
 	std::unordered_map<int, ComPtr<ID2D1LinearGradientBrush>> gradients_;
-	std::unordered_map<std::wstring, ComPtr<IDWriteTextFormat>> formats_;
+	std::unordered_map<std::uint64_t, ComPtr<IDWriteTextFormat>> formats_;
+	// The texts drawn, laid out once in the room each had (most of a frame is the same text as the frame before), and the
+	// widths measured. Two parts: when the first is full it becomes the second, and what was in the second and has not
+	// been used since goes.
+	struct TextRoom {  // what a text laid out is found by
+		std::wstring_view text;
+		const void *format;
+		float width, height;
+	};
+	struct TextKey {
+		std::wstring text;
+		const void *format;
+		float width, height;
+		operator TextRoom() const noexcept { return {text, format, width, height}; }
+	};
+	struct TextHash {
+		using is_transparent = void;
+		size_t operator()(const TextRoom &k) const noexcept;
+	};
+	struct TextSame {
+		using is_transparent = void;
+		bool operator()(const TextRoom &a, const TextRoom &b) const noexcept
+		{
+			return a.format == b.format && a.width == b.width && a.height == b.height && a.text == b.text;
+		}
+	};
+	struct TextLaidOut {
+		ComPtr<IDWriteTextLayout> layout;  // (null: only its width is kept)
+		float width = 0;
+	};
+	using TextMap = std::unordered_map<TextKey, TextLaidOut, TextHash, TextSame>;
+	TextLaidOut *find_text(const TextRoom &k);
+	TextLaidOut *keep_text(const TextRoom &k, TextLaidOut t);
+	TextMap texts_, texts_before_;
+	std::unordered_map<std::wstring, ComPtr<ID2D1Bitmap1>> pictures_;
 	std::unordered_map<std::wstring, NumberShape> shapes_;
 	std::unordered_map<std::wstring, Glow> glows_;
 #else
@@ -201,6 +239,8 @@ inline Geometry *Gfx::heart() const { return heart_.Get(); }
 inline Geometry *Gfx::ribbon() const { return ribbon_.Get(); }
 inline Geometry *Gfx::paw() const { return paw_.Get(); }
 inline Geometry *Gfx::rays() const { return rays_.Get(); }
+#else
+inline void Gfx::draw_picture(const std::wstring &, const RectF &, const std::function<void()> &draw) { draw(); }
 #endif
 
 }  // namespace ng

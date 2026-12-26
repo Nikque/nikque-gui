@@ -6,6 +6,7 @@
 #include <d2d1effects.h>
 #include <wincodec.h>
 
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -217,6 +218,7 @@ void Gfx::create_target()
 void Gfx::release_device()
 {
 	glows_.clear();
+	pictures_.clear();
 	gradients_.clear();
 	shapes_.clear();  // the realizations belong to the device
 	brush_.Reset();
@@ -312,8 +314,8 @@ ID2D1LinearGradientBrush *Gfx::gradient(int id, const D2D1_GRADIENT_STOP *stops,
 
 IDWriteTextFormat *Gfx::text(float px, bool bold, Align align, Face face)
 {
-	const std::wstring key = std::to_wstring(static_cast<int>(px * 4)) + (bold ? L"b" : L"n") +
-	                         std::to_wstring(static_cast<int>(align)) + (face == Face::Number ? L"N" : L"U");
+	const std::uint64_t key = static_cast<std::uint64_t>(static_cast<std::uint32_t>(static_cast<int>(px * 4))) << 8 |
+	                          static_cast<std::uint64_t>(align) << 2 | (bold ? 2u : 0u) | (face == Face::Number ? 1u : 0u);
 	auto it = formats_.find(key);
 	if (it != formats_.end()) return it->second.Get();
 	// (one that cannot be made, as of a size not over 0, is null and not kept: draw_text and text_width pass it by)
@@ -329,21 +331,93 @@ IDWriteTextFormat *Gfx::text(float px, bool bold, Align align, Face face)
 	return (formats_[key] = f).Get();
 }
 
+size_t Gfx::TextHash::operator()(const TextRoom &k) const noexcept
+{
+	size_t h = std::hash<std::wstring_view>{}(k.text);
+	for (const std::uint64_t x : {static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(k.format)),
+	                              static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(k.width)) << 32 | std::bit_cast<std::uint32_t>(k.height)}) {
+		h ^= x + 0x9E3779B97F4A7C15ULL + (h << 6) + (h >> 2);
+		h *= 0xC2B2AE3D27D4EB4FULL;
+	}
+	return h ^ (h >> 32);
+}
+
+Gfx::TextLaidOut *Gfx::find_text(const TextRoom &k)
+{
+	if (const auto it = texts_.find(k); it != texts_.end()) return &it->second;
+	const auto it = texts_before_.find(k);
+	if (it == texts_before_.end()) return nullptr;
+	TextLaidOut t = std::move(it->second);
+	texts_before_.erase(it);
+	return keep_text(k, std::move(t));
+}
+
+Gfx::TextLaidOut *Gfx::keep_text(const TextRoom &k, TextLaidOut t)
+{
+	constexpr size_t kMaxTexts = 512;  // (a frame has about 100)
+	if (texts_.size() >= kMaxTexts) {
+		texts_before_ = std::move(texts_);
+		texts_.clear();
+	}
+	return &texts_.insert_or_assign(TextKey{std::wstring(k.text), k.format, k.width, k.height}, std::move(t)).first->second;
+}
+
 float Gfx::text_width(std::wstring_view s, IDWriteTextFormat *f)
 {
+	if (!f) return 0;
+	const TextRoom room{s, f, 10000.0f, 1000.0f};
+	if (const TextLaidOut *t = find_text(room); t && !t->layout) return t->width;
 	ComPtr<IDWriteTextLayout> l;
-	if (!f || FAILED(dwrite_->CreateTextLayout(s.data(), static_cast<UINT32>(s.size()), f, 10000.0f, 1000.0f, &l)))
-		return 0;
+	if (FAILED(dwrite_->CreateTextLayout(s.data(), static_cast<UINT32>(s.size()), f, room.width, room.height, &l))) return 0;
 	DWRITE_TEXT_METRICS m{};
 	l->GetMetrics(&m);
-	return m.widthIncludingTrailingWhitespace;
+	return keep_text(room, {nullptr, m.widthIncludingTrailingWhitespace})->width;
 }
 
 void Gfx::draw_text(std::wstring_view s, IDWriteTextFormat *f, const D2D1_RECT_F &r, const D2D1_COLOR_F &c, bool clip)
 {
 	if (!f) return;
-	dc_->DrawText(s.data(), static_cast<UINT32>(s.size()), f, r, brush(c),
-	              clip ? D2D1_DRAW_TEXT_OPTIONS_CLIP : D2D1_DRAW_TEXT_OPTIONS_NONE);
+	const D2D1_DRAW_TEXT_OPTIONS options = clip ? D2D1_DRAW_TEXT_OPTIONS_CLIP : D2D1_DRAW_TEXT_OPTIONS_NONE;
+	const TextRoom room{s, f, r.right - r.left, r.bottom - r.top};
+	const TextLaidOut *t = find_text(room);
+	if (t && !t->layout) t = nullptr;  // (the room of a width measured)
+	if (!t && room.width >= 0 && room.height >= 0) {
+		ComPtr<IDWriteTextLayout> l;
+		if (SUCCEEDED(dwrite_->CreateTextLayout(s.data(), static_cast<UINT32>(s.size()), f, room.width, room.height, &l)) && l)
+			t = keep_text(room, {l, 0});
+	}
+	if (t) dc_->DrawTextLayout({r.left, r.top}, t->layout.Get(), brush(c), options);
+	else dc_->DrawText(s.data(), static_cast<UINT32>(s.size()), f, r, brush(c), options);
+}
+
+void Gfx::draw_picture(const std::wstring &key, const D2D1_RECT_F &r, const std::function<void()> &draw)
+{
+	if (r.left < 0 || r.top < 0 || r.right > width_ || r.bottom > height_ || r.right <= r.left || r.bottom <= r.top ||
+	    r.left != std::floor(r.left) || r.top != std::floor(r.top) || r.right != std::floor(r.right) || r.bottom != std::floor(r.bottom)) {
+		draw();
+		return;
+	}
+	const D2D1_RECT_U at{static_cast<UINT32>(r.left), static_cast<UINT32>(r.top), static_cast<UINT32>(r.right), static_cast<UINT32>(r.bottom)};
+	// (the place is part of the key: the edges of what is drawn are smoothed by where they are on the pixels)
+	const std::wstring k = key + L'|' + std::to_wstring(at.left) + L',' + std::to_wstring(at.top) + L',' + std::to_wstring(at.right) + L',' +
+	                       std::to_wstring(at.bottom);
+	if (const auto it = pictures_.find(k); it != pictures_.end()) {
+		dc_->DrawBitmap(it->second.Get(), r, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+		return;
+	}
+	// drawn on the frame, then kept as it came out there (one that cannot be kept is drawn again the next time)
+	draw();
+	ComPtr<ID2D1Image> target;
+	ComPtr<ID2D1Bitmap1> frame, b;
+	dc_->GetTarget(&target);
+	if (!target || FAILED(target.As(&frame))) return;
+	if (FAILED(dc_->CreateBitmap({at.right - at.left, at.bottom - at.top}, nullptr, 0,
+	                             D2D1::BitmapProperties1(D2D1_BITMAP_OPTIONS_NONE, frame->GetPixelFormat(), 96, 96), &b)))
+		return;
+	const D2D1_POINT_2U origin{0, 0};
+	if (FAILED(dc_->Flush()) || FAILED(b->CopyFromBitmap(&origin, frame.Get(), &at))) return;
+	if (pictures_.size() >= 128) pictures_.clear();
+	pictures_.emplace(k, b);
 }
 
 // (null when it cannot be had, and not kept: had again the next time)
@@ -504,6 +578,8 @@ void Gfx::clear_shapes()
 void Gfx::clear_fonts()
 {
 	formats_.clear();
+	texts_.clear();
+	texts_before_.clear();
 	ui_face_.Reset();
 	clear_shapes();
 }

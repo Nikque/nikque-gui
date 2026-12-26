@@ -546,7 +546,10 @@ void draw_bookmarks(App &app, const Theme &th)
 			if (m != kPass) g.play(m);
 		g.go_to(e.cursor);
 		const RectF r{x, B.top + pad, x + size, B.top + pad + size};
-		draw_thumbnail(gx, th, g.now(), r, L.scale);
+		const Position &p = g.now();
+		gx.draw_picture(std::to_wstring(p.black) + L"," + std::to_wstring(p.white) + L"," + std::to_wstring(static_cast<int>(app.design_)) +
+		                    L"," + std::to_wstring(L.scale),
+		                r, [&] { draw_thumbnail(gx, th, p, r, L.scale); });
 		// its number on a small label at the upper left
 		const std::wstring num = std::to_wstring(i + 1);
 		const float lw = std::max(size * 0.32f, gx.text_width(num, fn) + 6 * L.scale), lh = std::round(L.font_s * 1.15f);
