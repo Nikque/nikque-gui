@@ -213,7 +213,8 @@ bool App::start_tool(const std::string &commands, const std::wstring &label)
 	const std::wstring exe = engine_exe();
 	EngineSlot &s = eng_[2];
 	s.proc.close(0);
-	const auto nb = nobook_args(L"nobook-tool.dat");
+	// (a command of the user on the book of the tool engine has the book the engine makes)
+	const auto nb = nobook_args(L"nobook-tool.dat", commands.find("book") == std::string::npos);
 	if (!nb) {
 		log(lang::f("err.engine_name", {temp_dir_}));
 		return false;

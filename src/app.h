@@ -858,8 +858,8 @@ public:
 	             const std::string &params = {});
 	std::string moves_to_cursor() const;  // the moves of the game up to the place shown, for "play" (a pass "pa")
 	// the options of an engine without the book (an empty book of its own in the temporary folder); none when the
-	// engine could not open that name
-	std::optional<std::wstring> nobook_args(const wchar_t *name) const;
+	// engine could not open that name. `made`: the empty book is written here (else the engine makes it as it starts)
+	std::optional<std::wstring> nobook_args(const wchar_t *name, bool made = true) const;
 	void compute_line();
 	std::string book_params() const;
 	std::wstring engine_dir() const { return engine_dir(kind_); }

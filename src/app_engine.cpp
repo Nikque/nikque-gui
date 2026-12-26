@@ -116,11 +116,22 @@ std::optional<std::wstring> App::engine_args(EngineKind k)
 	return a;
 }
 
-std::optional<std::wstring> App::nobook_args(const wchar_t *name) const
+std::optional<std::wstring> App::nobook_args(const wchar_t *name, bool made) const
 {
 	// a name the engine cannot keep would be ignored, and the engine would read its own book (data\book.dat)
-	const auto f = engine_arg_path(path_join(temp_dir_, name), EngineName::Book);
+	const std::wstring path = path_join(temp_dir_, name);
+	const auto f = engine_arg_path(path, EngineName::Book);
 	if (!f) return std::nullopt;
+	// An engine given a file that is not there makes a new book, with the start position searched at its level (a second
+	// or more from level 30), and answers nothing until then. The book is not used: any one with the start position
+	// alone does (the data\book.dat of the releases of Edax). Not written: the engine makes its own.
+	static constexpr unsigned char kStartBook[84] = {
+		'X', 'A', 'D', 'E', 'K', 'O', 'O', 'B', 4, 2, 0xdc, 7, 4, 0x14, 7, 0x33, 0x1a, 0, 0x15, 0, 0, 0, 0x18, 0, 0, 0,
+		2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,
+		0, 0, 0, 0x10, 8, 0, 0, 0, 0, 0, 0, 8, 0x10, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+		1, 0, 0x81, 0xff, 0x7f, 0, 0, 0x15, 1, 0x13};
+	if (made && !file_exists(path)) write_file(path, std::string_view(reinterpret_cast<const char *>(kStartBook), sizeof kStartBook));
 	return L" -book-file \"" + *f + L"\" -book-usage off";
 }
 
