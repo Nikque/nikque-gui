@@ -6,9 +6,9 @@ param(
 	# what the releases say (gh release view <tag> --json assets: the digest and the size; git ls-remote: the commit of the
 	# tag; the sizes of bin\data\eval.dat and, for Heath, of the four files next to it in the ZIP)
 	[string]$NikqueName = "v4.5.5-nikque.38",
-	[string]$NikqueSha = "TODO_NIKQUE38_SHA",
-	[long]$NikqueSize = "TODO_NIKQUE38_SIZE",
-	[string]$NikqueCommit = "TODO_NIKQUE38_COMMIT",
+	[string]$NikqueSha = "6010760d6b1205c6f52bf6166fb475fee2b25947782798b45f96d0371d50d303",
+	[long]$NikqueSize = 18937351,
+	[string]$NikqueCommit = "154e7c614a6f07376f0a3a9c0ad01238c695724b",
 	[long]$NikqueEvalSize = 13952436,
 	[string]$NewedaxName = "v4.5.5-heath.26",
 	[string]$NewedaxSha = "e97bb90df6dc00b956e8ac80488e646fbccd8219a5dcd1c9dfe7ac0109b57275",
