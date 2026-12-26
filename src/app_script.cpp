@@ -469,7 +469,7 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 	// convert; written whole by book save and export), a file not there is written
 	auto for_engine = [&](const std::string &cmd, int role, std::string *out) -> const char * {
 		const bool rewrites = cmd.starts_with("base correct") || cmd.starts_with("base complete");
-		const bool converts = cmd.starts_with("base convert");
+		const bool converts = cmd.starts_with("base convert ") || cmd.starts_with("base convert\t");
 		const bool writes = cmd.starts_with("book save") || cmd.starts_with("book export");
 		std::string r;
 		size_t i = 0;
@@ -480,7 +480,9 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 			if (!text) return "err.command_letters";
 			const std::wstring f = path(cmd.substr(a + 1, b - a - 1));
 			const bool there = path_exists(f);
-			const FileUse use = !there || writes ? FileUse::Write : rewrites || (converts && i > 0) ? FileUse::Rewrite : FileUse::Read;
+			const bool convert_out =
+				converts && std::string_view(cmd).substr(12, a - 12).find_first_not_of(" \t") != std::string_view::npos;
+			const FileUse use = !there || writes ? FileUse::Write : rewrites || convert_out ? FileUse::Rewrite : FileUse::Read;
 			const auto p = engine_path_or_say(f, use, role);
 			if (!p) return "script.bad_file";
 			r += *text + *p;

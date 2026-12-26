@@ -853,17 +853,17 @@ void App::paint()
 
 void App::frame_came()
 {
-	if (std::exchange(lines_wait_, false)) {
-		const bool progress = std::exchange(log_frame_waits_, false);
+	const bool had_lines = std::exchange(lines_wait_, false);
+	if (had_lines) {
+		if (std::exchange(log_frame_waits_, false)) progress_changed_ = true;
 		on_engine(engine_tag(0, eng_[0].generation), 0);
-		if (progress && !log_frame_waits_ && gfx_.frame_ready(WM_FRAME)) paint_log();  // (not drawn by those lines)
 	}
 	if (frame_waits_) {
 		invalidate();
 		return;
 	}
 	if (anim_frame_waits_) paint_animation();
-	if (log_frame_waits_) paint_log();
+	if (!had_lines && log_frame_waits_) paint_log();
 }
 
 void App::paint_animation()

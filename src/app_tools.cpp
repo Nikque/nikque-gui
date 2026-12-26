@@ -52,6 +52,22 @@ namespace {
 constexpr const wchar_t *kGames = L"*.txt;*.ggf;*.sgf;*.pgn;*.wtb;*.edx";
 constexpr const wchar_t *kBooks = L"*.dat;*.dev*;*.store;*.mrg;*.enh;*.fill*;*.lexp;*.leaf*;*.play;*.gam";
 
+// whether any line of `commands` is a book command ("book" or "b", in any case)
+bool has_book_command(std::string_view commands)
+{
+	for (size_t at = 0; at <= commands.size();) {
+		const size_t end = std::min(commands.find('\n', at), commands.size());
+		const std::string_view line = commands.substr(at, end - at);
+		at = end + 1;
+		const size_t b = line.find_first_not_of(" \t\r");
+		if (b == std::string_view::npos) continue;
+		const size_t e = std::min(line.find_first_of(" \t\r", b), line.size());
+		const std::string w = lower(std::string(line.substr(b, e - b)));
+		if (w == "book" || w == "b") return true;
+	}
+	return false;
+}
+
 }  // namespace
 
 std::optional<std::string> App::engine_path_or_say(const std::wstring &path, FileUse use, int role)
@@ -216,7 +232,7 @@ bool App::start_tool(const std::string &commands, const std::wstring &label)
 	EngineSlot &s = eng_[2];
 	s.proc.close(0);
 	// (a command of the user on the book of the tool engine has the book the engine makes)
-	const auto nb = nobook_args(L"nobook-tool.dat", commands.find("book") == std::string::npos);
+	const auto nb = nobook_args(L"nobook-tool.dat", !has_book_command(commands));
 	if (!nb) {
 		log(lang::f("err.engine_name", {temp_dir_}));
 		return false;

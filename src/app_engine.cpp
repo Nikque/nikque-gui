@@ -369,7 +369,7 @@ void App::close_main_engine(std::function<void()> then)
 	}
 	const bool save = s.alive && s.book_changed && !learning_;
 	if (save) s.proc.quit();
-	else s.proc.close();
+	else s.proc.close(learning_ ? 0 : 2000);
 	s.alive = s.lost = false;
 	s.board.reset();
 	forget_main_requests();
@@ -474,9 +474,12 @@ bool App::refuse_while_saving()
 void App::stop_engines(std::function<void()> then)
 {
 	book_peek_.stop();  // (the main engine saves its book as it ends: the file is not open then)
-	// all are told to end first, so that they end side by side (the 2 seconds each has are counted from here)
+	// all are told to end first, so that they end side by side (the 2 seconds each has are counted from here);
+	// a main engine that is learning is not told to quit first (if it finished meanwhile it would start saving its book,
+	// only to be killed by close_main_engine)
 	const auto t0 = std::chrono::steady_clock::now();
-	for (EngineSlot &s : eng_) s.proc.quit();
+	for (int role = 0; role < 5; ++role)
+		if (role != 0 || !learning_) eng_[role].proc.quit();
 	for (int role = 1; role < 5; ++role) {
 		EngineSlot &s = eng_[role];
 		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();

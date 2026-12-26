@@ -3750,6 +3750,188 @@ static void test_hits_next_prev()
 	CHECK(a->list_index_ == 1);
 }
 
+// "tool base convert in.txt \"my out.txt\"" of a script: the second file is rewritten even when the first file is not
+// quoted (so it goes through the temporary folder when its name has a space, rather than being passed in 8.3 form).
+static void test_script_convert_out()
+{
+	auto a = make_app();
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(a->temp_dir_));
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	const std::wstring dir = a->temp_dir_ + L"\\ng conv sp";
+	const std::wstring in = dir + L"\\in.txt", spaced_in = dir + L"\\my in.txt", out = dir + L"\\my out.txt";
+	make_dir(dir);
+	CHECK(write_file(in, "f5d6\n") && write_file(spaced_in, "f5d6\n") && write_file(out, "e6f4\n"));
+	a->script_dir_ = dir;
+	std::wstring err;
+	std::string copy;
+	// first file unquoted, second file quoted: second file is FileUse::Rewrite
+	CHECK(a->script_command("tool base convert in.txt \"my out.txt\"", 1, &err));
+	CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == out);
+	if (!a->moves_after_job_.empty()) CHECK(read_file(a->moves_after_job_[0].from, &copy) && copy == "e6f4\n");
+	a->stop_tool();
+	CHECK(a->moves_after_job_.empty());
+	// both quoted: first is Read (not queued to move), second is Rewrite
+	CHECK(a->script_command("tool base convert \"my in.txt\" \"my out.txt\"", 1, &err));
+	CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == out);
+	a->stop_tool();
+	// only first quoted: first is Read (not queued to move)
+	CHECK(a->script_command("tool base convert \"my in.txt\" out2.txt", 1, &err));
+	CHECK(a->tool_busy_ && a->moves_after_job_.empty());
+	a->stop_tool();
+	delete_file(in);
+	delete_file(spaced_in);
+	delete_file(out);
+	RemoveDirectoryW(dir.c_str());
+}
+
+// A bookmark thumbnail partly clipped by the right edge of the bookmark strip is not cached: widening the strip later
+// draws the whole thumbnail instead of reusing a picture with the old background baked into its right edge.
+static void test_bookmark_clip_cache()
+{
+	auto a = make_app();
+	DestroyWindow(a->hwnd_);
+	a->hwnd_ = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 800, 600, nullptr, nullptr, nullptr, nullptr);
+	CHECK(a->gfx_.init(a->hwnd_));
+	a->gfx_.resize();
+	a->layout();
+	a->kept_.clear();
+	a->keep_now(true);
+	a->bookmarks_shown_ = true;
+	a->lay_.scale = 1.0f;
+	a->lay_.tabs = a->lay_.range = a->lay_.table = a->lay_.splitter = a->lay_.record = a->lay_.graph = {};
+	// pad=3, size=60 -> thumbnail r = [103, 103, 163, 163], clipped at B.right=160 while inside width_=800
+	a->lay_.bookmarks = {100.0f, 100.0f, 160.0f, 166.0f};
+	ID2D1DeviceContext *dc = a->gfx_.dc()->d;
+	const Theme &th = theme(a->design_);
+	dc->BeginDraw();
+	dc->Clear(th.bg);
+	draw_panel(*a);
+	CHECK(SUCCEEDED(dc->EndDraw()));
+	// widen the bookmark strip without changing r's position or size
+	a->lay_.bookmarks.right = 200.0f;
+	dc->BeginDraw();
+	dc->Clear(th.bg);
+	draw_panel(*a);
+	CHECK(SUCCEEDED(dc->EndDraw()));
+	ComPtr<ID2D1Image> target;
+	ComPtr<ID2D1Bitmap1> frame, read;
+	dc->GetTarget(&target);
+	CHECK(target && SUCCEEDED(target.As(&frame)));
+	if (frame) {
+		const D2D1_RECT_U crop{161, 104, 162, 162};  // inside r, was outside B.right=160 on the first draw
+		const D2D1_SIZE_U size{crop.right - crop.left, crop.bottom - crop.top};
+		const D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
+			D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW, frame->GetPixelFormat(), 96, 96);
+		CHECK(SUCCEEDED(dc->CreateBitmap(size, nullptr, 0, bp, &read)));
+		const D2D1_POINT_2U origin{0, 0};
+		CHECK(read && SUCCEEDED(read->CopyFromBitmap(&origin, frame.Get(), &crop)));
+		D2D1_MAPPED_RECT mr{};
+		if (read && SUCCEEDED(read->Map(D2D1_MAP_OPTIONS_READ, &mr))) {
+			const int bg_b = static_cast<int>(std::lround(th.bg.b * 255.0f));
+			const int bg_g = static_cast<int>(std::lround(th.bg.g * 255.0f));
+			const int bg_r = static_cast<int>(std::lround(th.bg.r * 255.0f));
+			int non_bg = 0;
+			for (UINT y = 0; y < size.height; ++y) {
+				const BYTE *px = mr.bits + static_cast<size_t>(y) * mr.pitch;
+				if (std::abs(static_cast<int>(px[0]) - bg_b) > 8 || std::abs(static_cast<int>(px[1]) - bg_g) > 8 ||
+				    std::abs(static_cast<int>(px[2]) - bg_r) > 8)
+					++non_bg;
+			}
+			CHECK(non_bg > static_cast<int>(size.height) / 2);
+			read->Unmap();
+		}
+	}
+	DestroyWindow(a->hwnd_);
+}
+
+// stop_engines does not send "quit" to a main engine that is learning before waiting on the other engines, and
+// close_main_engine ends it at once instead of letting it start saving its book only to be killed.
+static void test_stop_engines_while_learning()
+{
+	const std::wstring saved = make_app()->temp_dir_ + L"ng-learn-stop-saved.txt";
+	DeleteFileW(saved.c_str());
+	auto a = make_app();
+	start_engine(*a, (L"--engine slowquit 200 \"" + saved + L"\"").c_str());
+	a->eng_[0].book_changed = true;
+	a->learning_ = true;
+	CHECK(a->eng_[1].proc.start(self, L"--engine deaf 600", a->temp_dir_, nullptr, 0, 0, nullptr));
+	a->stop_engines();
+	CHECK(!a->eng_[0].proc.running() && !a->eng_[1].proc.running() && !a->learning_);
+	CHECK(!file_there(saved));
+	DeleteFileW(saved.c_str());
+}
+
+// The tool engine gets the pre-built empty book when its command is not a book command, even if a file path in the
+// arguments holds "book"; a "book" or "b" command (in any case, on any line) lets the engine make its own.
+static void test_tool_nobook_path()
+{
+	auto a = make_app();
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(a->temp_dir_));
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	const std::wstring nb = path_join(a->temp_dir_, L"nobook-tool.dat");
+	delete_file(nb);
+	for (const char *cmd : {"solve D:\\mybook\\games.obf", "base convert D:\\notebook\\a.txt D:\\book\\b.txt", "bench 10"}) {
+		CHECK(a->start_tool(cmd, L"t"));
+		CHECK(file_exists(nb) && file_size(nb) == 84);
+		a->stop_tool();
+	}
+	for (const char *cmd : {"book info", "b info", "mode 3\nBOOK info"}) {
+		CHECK(a->start_tool(cmd, L"t"));
+		CHECK(!file_exists(nb));
+		a->stop_tool();
+	}
+}
+
+// When frame_came reads waiting learning lines and on_engine paints the log row, frame_came does not call frame_ready
+// a second time (which would arm an extra WM_FRAME wait).
+static void test_frame_came_no_extra_wait()
+{
+	auto a = make_app();
+	DestroyWindow(a->hwnd_);
+	a->hwnd_ = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 600, 400, nullptr, nullptr, nullptr, nullptr);
+	CHECK(a->gfx_.init(a->hwnd_));
+	a->gfx_.resize();
+	a->layout();
+	a->paint();
+	start_engine(*a);
+	a->learning_ = true;
+	a->learn_cmd_ = "book correct";
+	a->learn_end_id_ = 78;
+	int sent = 0;
+	const ULONGLONG end = GetTickCount64() + 10000;
+	while (!a->lines_wait_ && GetTickCount64() < end) {
+		a->eng_[0].proc.send("!Correcting solved positions..." + std::to_string(++sent) + "\n");
+		MSG m{};
+		while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) a->on_engine(m.wParam, m.lParam);
+	}
+	CHECK(a->lines_wait_ && a->log_frame_waits_);
+	// wait for the pending WM_FRAME, then run frame_came once
+	MSG fm{};
+	bool got_frame = false;
+	for (const ULONGLONG wait_end = GetTickCount64() + 3000; !got_frame && GetTickCount64() < wait_end; Sleep(1))
+		got_frame = PeekMessageW(&fm, a->hwnd_, WM_FRAME, WM_FRAME, PM_REMOVE) != 0;
+	CHECK(got_frame);
+	while (PeekMessageW(&fm, a->hwnd_, WM_FRAME, WM_FRAME, PM_REMOVE)) {}
+	a->frame_came();
+	CHECK(!a->lines_wait_ && !a->log_frame_waits_);
+	// no extra WM_FRAME wait was armed after paint_log already drew
+	Sleep(120);
+	CHECK(!PeekMessageW(&fm, a->hwnd_, WM_FRAME, WM_FRAME, PM_NOREMOVE));
+	// if waiting lines bring no progress update, the previously held progress is still drawn
+	a->lines_wait_ = true;
+	a->log_frame_waits_ = true;
+	a->frame_came();
+	CHECK(!a->lines_wait_ && !a->log_frame_waits_);
+	a->eng_[0].proc.close(0);
+	DestroyWindow(a->hwnd_);
+}
+
 int main(int argc, char **argv)
 {
 	wchar_t exe[MAX_PATH * 4];
@@ -3947,6 +4129,16 @@ int main(int argc, char **argv)
 	test_rewritten_file_keeps_its_name();
 	test_frame_waits();
 	test_learning_progress();
+	std::printf("%s\n", "test_script_convert_out");
+	test_script_convert_out();
+	std::printf("%s\n", "test_bookmark_clip_cache");
+	test_bookmark_clip_cache();
+	std::printf("%s\n", "test_stop_engines_while_learning");
+	test_stop_engines_while_learning();
+	std::printf("%s\n", "test_tool_nobook_path");
+	test_tool_nobook_path();
+	std::printf("%s\n", "test_frame_came_no_extra_wait");
+	test_frame_came_no_extra_wait();
 	std::printf("%s\n", "test_hits_next_prev");
 	test_hits_next_prev();
 	std::printf("%s\n", "test_requests_wait_for_book");

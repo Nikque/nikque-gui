@@ -547,9 +547,14 @@ void draw_bookmarks(App &app, const Theme &th)
 		g.go_to(e.cursor);
 		const RectF r{x, B.top + pad, x + size, B.top + pad + size};
 		const Position &p = g.now();
-		gx.draw_picture(std::to_wstring(p.black) + L"," + std::to_wstring(p.white) + L"," + std::to_wstring(static_cast<int>(app.design_)) +
-		                    L"," + std::to_wstring(L.scale),
-		                r, [&] { draw_thumbnail(gx, th, p, r, L.scale); });
+		auto draw = [&] { draw_thumbnail(gx, th, p, r, L.scale); };
+		// (only whole pictures inside the clip are kept: CopyFromBitmap reads outside the clip too)
+		if (r.left >= B.left && r.top >= B.top && r.right <= B.right && r.bottom <= B.bottom)
+			gx.draw_picture(std::to_wstring(p.black) + L"," + std::to_wstring(p.white) + L"," +
+			                    std::to_wstring(static_cast<int>(app.design_)) + L"," + std::to_wstring(L.scale),
+			                r, draw);
+		else
+			draw();
 		// its number on a small label at the upper left
 		const std::wstring num = std::to_wstring(i + 1);
 		const float lw = std::max(size * 0.32f, gx.text_width(num, fn) + 6 * L.scale), lh = std::round(L.font_s * 1.15f);
