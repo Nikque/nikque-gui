@@ -465,9 +465,12 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		return bad("script.bad_word");
 	}
 	// the command for the engine in its code page; file names in "..." (also with spaces) are given to it as it can
-	// open them: a file there is read (rewritten by base correct and complete), a file not there is written
+	// open them: a file there is read (rewritten by base correct and complete, and added to as the second file of base
+	// convert; written whole by book save and export), a file not there is written
 	auto for_engine = [&](const std::string &cmd, int role, std::string *out) -> const char * {
 		const bool rewrites = cmd.starts_with("base correct") || cmd.starts_with("base complete");
+		const bool converts = cmd.starts_with("base convert");
+		const bool writes = cmd.starts_with("book save") || cmd.starts_with("book export");
 		std::string r;
 		size_t i = 0;
 		for (size_t a; (a = cmd.find('"', i)) != std::string::npos;) {
@@ -477,7 +480,8 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 			if (!text) return "err.command_letters";
 			const std::wstring f = path(cmd.substr(a + 1, b - a - 1));
 			const bool there = path_exists(f);
-			const auto p = engine_path_or_say(f, there ? (rewrites ? FileUse::Rewrite : FileUse::Read) : FileUse::Write, role);
+			const FileUse use = !there || writes ? FileUse::Write : rewrites || (converts && i > 0) ? FileUse::Rewrite : FileUse::Read;
+			const auto p = engine_path_or_say(f, use, role);
 			if (!p) return "script.bad_file";
 			r += *text + *p;
 			i = b + 1;

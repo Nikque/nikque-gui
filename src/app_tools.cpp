@@ -57,7 +57,9 @@ constexpr const wchar_t *kBooks = L"*.dat;*.dev*;*.store;*.mrg;*.enh;*.fill*;*.l
 std::optional<std::string> App::engine_path_or_say(const std::wstring &path, FileUse use, int role)
 {
 	if (use == FileUse::Replace) return replace_path_or_say(path, role);
-	if (auto p = engine_path(path, use != FileUse::Write)) return p;
+	// (a file the engine writes keeps its own name there: the engine writes another file and renames it to the name it
+	// was given, so a file given whole in its short form would stay under its short name)
+	if (auto p = engine_path(path, use == FileUse::Read)) return p;
 	// a drive without short names: the file goes through the temporary folder (the extension is kept: it
 	// tells the engine the form of the file)
 	const size_t slash = path.find_last_of(L"\\/"), dot = path.find_last_of(L'.');

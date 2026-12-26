@@ -3566,6 +3566,33 @@ static void test_script_goes_on()
 }
 
 // Engines that do not end by themselves are waited for together: 2 seconds, not 2 seconds each.
+// a file the engine writes over is never given whole in its short (8.3) form: it would stay under that name
+static void test_rewritten_file_keeps_its_name()
+{
+	auto a = make_app();
+	const std::wstring dir = a->temp_dir_ + L"\\ng dir sp", file = dir + L"\\g c.txt", plain = dir + L"\\gc.txt";
+	make_dir(dir);
+	CHECK(write_file(file, "f5d6\n") && write_file(plain, "f5d6\n"));
+	const auto read = a->engine_path_or_say(file, App::FileUse::Read, 2);
+	CHECK(read && a->moves_after_job_.empty());
+	// the name with a space goes through the temporary folder and comes back under its own name
+	const auto p = a->engine_path_or_say(file, App::FileUse::Rewrite, 2);
+	CHECK(p && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == file && p->find(' ') == std::string::npos);
+	std::string there;
+	CHECK(p && read_file(widen(*p), &there) && there == "f5d6\n");
+	CHECK(p && write_file(widen(*p), "f5d6c3\n"));
+	a->finish_moves(2, true);
+	CHECK(a->moves_after_job_.empty() && read_file(file, &there) && there == "f5d6c3\n");
+	// a plain name is written in its place where the drive keeps short names (the folder in its short form), else as above
+	const auto q = a->engine_path_or_say(plain, App::FileUse::Rewrite, 2);
+	CHECK(q && (a->moves_after_job_.empty() ? q->ends_with("\\gc.txt") : a->moves_after_job_[0].to == plain));
+	a->finish_moves(2, true);
+	CHECK(file_exists(plain));
+	delete_file(file);
+	delete_file(plain);
+	RemoveDirectoryW(dir.c_str());
+}
+
 static void test_engines_end_together()
 {
 	auto a = make_app();
@@ -3917,6 +3944,7 @@ int main(int argc, char **argv)
 	test_empty_book();
 	test_script_goes_on();
 	test_engines_end_together();
+	test_rewritten_file_keeps_its_name();
 	test_frame_waits();
 	test_learning_progress();
 	std::printf("%s\n", "test_hits_next_prev");
