@@ -12,6 +12,8 @@
 
 namespace ng {
 
+Gfx::~Gfx() { end_frame_wait(); }
+
 bool Gfx::init(NativeWindow hwnd)
 {
 	hwnd_ = hwnd;
@@ -122,6 +124,15 @@ bool Gfx::create_device()
 	if (FAILED(dxgi->GetAdapter(&adapter))) return failed();
 	ComPtr<IDXGIFactory2> dxgi_factory;
 	if (FAILED(adapter->GetParent(IID_PPV_ARGS(&dxgi_factory)))) return failed();
+	if (!create_swap_chain(dxgi_factory.Get())) return failed();
+	dxgi_factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER);
+	if (FAILED(dc_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0), &brush_))) return failed();
+	create_target();
+	return true;
+}
+
+bool Gfx::create_swap_chain(IDXGIFactory2 *factory)
+{
 	DXGI_SWAP_CHAIN_DESC1 sd{};
 	sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
 	sd.SampleDesc.Count = 1;
@@ -130,11 +141,58 @@ bool Gfx::create_device()
 	sd.Scaling = DXGI_SCALING_NONE;
 	sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
 	sd.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-	if (FAILED(dxgi_factory->CreateSwapChainForHwnd(d3d_.Get(), hwnd_, &sd, nullptr, nullptr, &swap_))) return failed();
-	dxgi_factory->MakeWindowAssociation(hwnd_, DXGI_MWA_NO_ALT_ENTER);
-	if (FAILED(dc_->CreateSolidColorBrush(D2D1::ColorF(0, 0, 0), &brush_))) return failed();
-	create_target();
-	return true;
+	sd.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+	if (SUCCEEDED(factory->CreateSwapChainForHwnd(d3d_.Get(), hwnd_, &sd, nullptr, nullptr, &swap_))) {
+		swap_flags_ = sd.Flags;
+		ComPtr<IDXGISwapChain2> swap2;
+		if (SUCCEEDED(swap_.As(&swap2)) && SUCCEEDED(swap2->SetMaximumFrameLatency(1))) frame_shown_ = swap2->GetFrameLatencyWaitableObject();
+		if (frame_shown_) frame_wait_ = CreateThreadpoolWait(frame_shown, this, nullptr);
+		return true;
+	}
+	sd.Flags = swap_flags_ = 0;  // (a system without them)
+	return SUCCEEDED(factory->CreateSwapChainForHwnd(d3d_.Get(), hwnd_, &sd, nullptr, nullptr, &swap_));
+}
+
+bool Gfx::frame_ready(unsigned msg)
+{
+	if (!frame_shown_ || !frame_wait_) return true;
+	// (all of the signals: the frame after a change of the size does not wait for one)
+	while (WaitForSingleObject(frame_shown_, 0) == WAIT_OBJECT_0) frame_free_ = true;
+	if (frame_free_ || full_present_needed_) return true;
+	if (!frame_asked_.exchange(true)) {
+		frame_msg_ = msg;
+		// (a screen that takes no frames for a second, turned off or of a session closed: drawn all the same)
+		ULARGE_INTEGER t;
+		t.QuadPart = static_cast<ULONGLONG>(-10'000'000LL);
+		FILETIME limit{t.LowPart, t.HighPart};
+		SetThreadpoolWait(frame_wait_, frame_shown_, &limit);
+	}
+	return false;
+}
+
+void CALLBACK Gfx::frame_shown(PTP_CALLBACK_INSTANCE, void *gfx, PTP_WAIT, TP_WAIT_RESULT)
+{
+	Gfx *g = static_cast<Gfx *>(gfx);
+	const unsigned msg = g->frame_msg_;
+	g->frame_free_ = true;
+	g->frame_asked_ = false;
+	PostMessageW(g->hwnd_, msg, 0, 0);
+}
+
+void Gfx::end_frame_wait()
+{
+	if (frame_wait_) {
+		SetThreadpoolWait(frame_wait_, nullptr, nullptr);
+		WaitForThreadpoolWaitCallbacks(frame_wait_, TRUE);
+		CloseThreadpoolWait(frame_wait_);
+		frame_wait_ = nullptr;
+	}
+	if (frame_shown_) {
+		CloseHandle(frame_shown_);
+		frame_shown_ = nullptr;
+	}
+	frame_free_ = false;
+	if (frame_asked_.exchange(false)) PostMessageW(hwnd_, frame_msg_, 0, 0);  // (what waits is drawn with the new device)
 }
 
 // (not made: target_ stays empty, and begin_frame tries again)
@@ -167,6 +225,7 @@ void Gfx::release_device()
 	dc_.Reset();
 	dc1_.Reset();
 	device_.Reset();
+	end_frame_wait();
 	swap_.Reset();
 	d3d_.Reset();
 }
@@ -180,7 +239,7 @@ void Gfx::resize()
 	if (w == width_ && h == height_) return;
 	dc_->SetTarget(nullptr);
 	target_.Reset();
-	if (FAILED(swap_->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0))) {
+	if (FAILED(swap_->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, swap_flags_))) {
 		release_device();
 		create_device();
 		return;
@@ -207,6 +266,7 @@ void Gfx::end_frame(const std::vector<D2D1_RECT_F> *dirty)
 		release_device();
 		return;
 	}
+	frame_free_ = false;
 	HRESULT pr;
 	if (dirty && !dirty->empty() && !full_present_needed_) {
 		std::vector<RECT> rects;

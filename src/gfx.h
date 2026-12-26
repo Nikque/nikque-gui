@@ -11,7 +11,9 @@
 
 #include <d2d1_3.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_3.h>
+
+#include <atomic>
 #endif
 
 #include <functional>
@@ -67,8 +69,21 @@ enum class Face { Number, Ui };
 
 class Gfx {
 public:
+#if defined(_WIN32)
+	Gfx() = default;
+	Gfx(const Gfx &) = delete;
+	Gfx &operator=(const Gfx &) = delete;
+	~Gfx();
+#endif
 	bool init(NativeWindow window);
 	void resize();
+#if defined(_WIN32)
+	// A frame can be drawn now: the last one has gone to the screen. False: it has not yet; a frame drawn now would hold
+	// the window until it has (up to one refresh of the screen), so the message `msg` comes to the window when it has.
+	bool frame_ready(unsigned msg);
+#else
+	bool frame_ready(unsigned) { return true; }  // (a frame does not wait for the screen)
+#endif
 	// drawing on the back buffer; end_frame presents the whole frame, or only `dirty` when given
 	bool begin_frame();
 	void end_frame(const std::vector<RectF> *dirty = nullptr);
@@ -124,8 +139,11 @@ public:
 private:
 #if defined(_WIN32)
 	bool create_device();
+	bool create_swap_chain(IDXGIFactory2 *factory);
 	void create_target();
 	void release_device();
+	static void CALLBACK frame_shown(PTP_CALLBACK_INSTANCE, void *gfx, PTP_WAIT, TP_WAIT_RESULT);
+	void end_frame_wait();
 	ComPtr<IDWriteFontFace> font_face(Face face);
 	std::wstring shape_key(std::wstring_view text, float em, Face face) const;
 
@@ -134,6 +152,14 @@ private:
 	ComPtr<IDWriteFactory> dwrite_;
 	ComPtr<ID3D11Device> d3d_;
 	ComPtr<IDXGISwapChain1> swap_;
+	UINT swap_flags_ = 0;
+	// The swap chain signals this once for each frame gone to the screen (null: a system without it, where a frame waits
+	// as it is presented). A thread of the system waits on it when frame_ready() has said no.
+	HANDLE frame_shown_ = nullptr;
+	PTP_WAIT frame_wait_ = nullptr;
+	std::atomic_bool frame_free_ = false;   // signaled for the next frame
+	std::atomic_bool frame_asked_ = false;  // the thread waits: a message comes
+	unsigned frame_msg_ = 0;
 	ComPtr<ID2D1Device> device_;
 	ComPtr<ID2D1DeviceContext> dc_;
 	ComPtr<ID2D1DeviceContext1> dc1_;  // geometry realizations (null: drawn as geometries)

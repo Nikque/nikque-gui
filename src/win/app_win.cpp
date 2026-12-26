@@ -125,6 +125,9 @@ LRESULT App::proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 	case WM_TASK:
 		task_ended();
 		return 0;
+	case WM_FRAME:
+		frame_came();
+		return 0;
 	case WM_SCRIPT:
 		pump_script();
 		return 0;

@@ -830,6 +830,11 @@ double App::now_s() const
 
 void App::paint()
 {
+	if (!gfx_.frame_ready(WM_FRAME)) {
+		frame_waits_ = true;
+		return;
+	}
+	frame_waits_ = anim_frame_waits_ = false;
 	measure::Frame mf(true);
 	sync_record_box();
 	compute_line();
@@ -845,11 +850,22 @@ void App::paint()
 	measure::first_frame();
 }
 
+void App::frame_came()
+{
+	if (frame_waits_) invalidate();
+	else if (anim_frame_waits_) paint_animation();
+}
+
 void App::paint_animation()
 {
+	anim_frame_waits_ = false;
 	const std::vector<int> cells = animated_cells();
 	if (cells.empty() || !active_ || window_minimized(hwnd_)) {
 		update_animation_timer();
+		return;
+	}
+	if (!gfx_.frame_ready(WM_FRAME)) {
+		anim_frame_waits_ = true;
 		return;
 	}
 	measure::Frame mf(false);
@@ -872,6 +888,10 @@ void App::paint_bar()
 	// the meaning of a stage is drawn below the bar: then the whole window
 	if (window_minimized(hwnd_) || hover_stage_ >= 0) {
 		invalidate();
+		return;
+	}
+	if (!gfx_.frame_ready(WM_FRAME)) {
+		frame_waits_ = true;
 		return;
 	}
 	if (!gfx_.begin_frame()) return;

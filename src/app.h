@@ -53,6 +53,7 @@ inline constexpr UINT WM_TASK = WM_APP + 2;  // a background job has ended
 inline constexpr UINT WM_SCRIPT = WM_APP + 3;  // the command script goes on (after the work that it waited for)
 inline constexpr UINT WM_REDUCE = WM_APP + 4;  // the count of book reduce has come (asked after the lines of the engine are read)
 inline constexpr UINT WM_BOOK_PEEK = WM_APP + 5;  // a position was looked up in the book file (the main engine is reading it)
+inline constexpr UINT WM_FRAME = WM_APP + 7;  // the last frame has gone to the screen: what waited for it is drawn (Gfx::frame_ready)
 inline constexpr UINT WM_EVAL_WARN = WM_APP + 6;  // an engine reads an eval file not made for it (a box after the lines are read)
 // the timers of the main window
 inline constexpr UINT_PTR kTimerAnim = 1;
@@ -702,6 +703,10 @@ public:
 
 	// animation
 	bool animating_ = false;
+	// drawings asked while the last frame had not gone to the screen yet: done when it has (WM_FRAME), the window
+	// answering meanwhile
+	bool frame_waits_ = false;       // the whole window
+	bool anim_frame_waits_ = false;  // the moving squares
 	std::chrono::steady_clock::time_point t0_ = std::chrono::steady_clock::now();
 	bool active_ = true;
 	int anim_fps_ = 20;        // frames a second of the moving effects (config.ini [view] fps, 5..60)
@@ -719,6 +724,7 @@ public:
 	void paint();
 	void paint_animation();
 	void paint_bar();  // the bar at the top alone (the clock of a game each second)
+	void frame_came();  // WM_FRAME
 	void invalidate() { invalidate_window(hwnd_); }
 	void update_animation_timer();
 	void prepare_glows();
