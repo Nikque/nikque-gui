@@ -405,8 +405,10 @@ public:
 	// the window takes input (no message box or other modal window is open over it)
 	bool window_enabled() const;
 	int message(const std::wstring &text, UINT flags);  // a message box with the title of the app (MessageBoxW)
-	// tests: the message boxes answered without being shown (the text and the flags of message(); its answer)
+	// tests: the message boxes and dialogs answered without being shown
 	std::function<int(const std::wstring &, UINT)> message_hook_;
+	std::function<std::wstring(const std::wstring &)> pick_open_hook_, pick_save_hook_;
+	std::function<std::optional<int>(const std::wstring &)> number_hook_;
 	LRESULT proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
 
 	// ---- state (shared by the app_*.cpp files)
@@ -822,12 +824,15 @@ public:
 	std::string learn_options_commands() const;
 	void send_learn_options();  // learn_options_commands() to the main engine (kept in learn_options_sent_)
 	// app_learn.cpp
+	struct PendingMove;
+	struct JobFiles;
 	std::wstring book_file() const;
 	std::wstring saved_base() const;  // the book name the engine names its files saved on the way after (".store", ...)
 	void learn_command(int id);
-	void start_learning(const std::string &command);
+	void start_learning(const std::string &command, JobFiles *files = nullptr);
 	// `keeps_book`: the command does not change the book (book deviate ... export)
-	void start_learning_at(const std::string &command, const Position &start, const std::string &moves, bool keeps_book = false);
+	void start_learning_at(const std::string &command, const Position &start, const std::string &moves, bool keeps_book = false,
+	                       JobFiles *files = nullptr);
 	void queue_missing();
 	void next_in_queue();
 	void reduce_command();  // the menu: the window of X, Y and the position, then reduce_book
@@ -881,13 +886,13 @@ public:
 	void send(int role, const std::string &text);
 
 	// ---- app_tools.cpp: the tool engine, the book commands of the menus, the base commands, file dialogs
-	bool start_tool(const std::string &commands, const std::wstring &label);
+	bool start_tool(const std::string &commands, const std::wstring &label, JobFiles *files = nullptr);
 	void tool_line(const std::string &line);
 	void tool_ended(bool stopped);
 	void stop_tool();
 	void tool_command(int id);
 	void base_command(int id);
-	bool book_job(int id, std::string *command, std::wstring *warning);  // the command of a book menu item (false: nothing to do)
+	bool book_job(int id, std::string *command, std::wstring *warning, JobFiles *files = nullptr);  // the command of a book menu item (false: nothing to do)
 	std::wstring pick_open(const wchar_t *filter, const std::wstring &title = {});
 	std::wstring pick_save(const wchar_t *filter, const wchar_t *ext, const std::wstring &name, const std::wstring &title = {});
 	// a name for the engine (role 0 main, 2 tools); a name the engine cannot take goes through the temporary
@@ -895,10 +900,11 @@ public:
 	// (Replace: a file the job writes whole, always written in the temporary folder and put in the place of the file
 	// only when the job has ended well)
 	enum class FileUse { Read, Write, Rewrite, Replace };
-	std::optional<std::string> engine_path_or_say(const std::wstring &path, FileUse use, int role);
-	std::optional<std::string> replace_path_or_say(const std::wstring &path, int role);
-	// `ended_well`: the job ended by its end (not stopped, the engine not lost)
-	void finish_moves(int role, bool ended_well = true);
+	std::optional<std::string> engine_path_or_say(const std::wstring &path, FileUse use, int role, JobFiles *staged = nullptr);
+	std::optional<std::string> replace_path_or_say(const std::wstring &path, int role, JobFiles *staged = nullptr);
+	// `ended_well`: the job ended by its end (not stopped, the engine not lost); `job`: 0 for unbound tests, else end_id
+	void finish_moves(int role, bool ended_well = true, int job = 0);
+	void commit_job_files(int role, int job, JobFiles &files);
 	void job_error(int role);  // the job said an error: the files it replaces stay as they are
 	struct PendingMove {
 		std::wstring from, to;
@@ -907,6 +913,34 @@ public:
 		bool failed = false;   // the job said an error
 		bool book_text = false;  // export format ends with a depth record
 		std::wstring also_from, also_to;  // moved first, with it (the players of a WThor file)
+		std::wstring temp_dir;  // folder in temp_dir_ made for this file
+		int job = 0;  // 0: unbound (direct tests), else tool_end_id_ / learn_end_id_ of the job that owns it
+	};
+	// files prepared in the temporary folder before a job starts: bound to the job when it starts (commit_job_files),
+	// else cancelled (only its own) when the preparation ends without starting the job
+	struct JobFiles {
+		std::vector<PendingMove> moves;
+		std::vector<std::wstring> temp_files;  // read-only copies deleted on cancel
+		JobFiles() = default;
+		JobFiles(const JobFiles &) = delete;
+		JobFiles &operator=(const JobFiles &) = delete;
+		JobFiles(JobFiles &&other) noexcept = default;
+		JobFiles &operator=(JobFiles &&other) noexcept
+		{
+			if (this != &other) {
+				cancel();
+				moves = std::move(other.moves);
+				temp_files = std::move(other.temp_files);
+			}
+			return *this;
+		}
+		~JobFiles() { cancel(); }
+		void cancel();
+		void release()
+		{
+			moves.clear();
+			temp_files.clear();
+		}
 	};
 	std::vector<PendingMove> moves_after_job_;
 	int temp_files_ = 0;

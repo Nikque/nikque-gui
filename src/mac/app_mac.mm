@@ -574,6 +574,7 @@ bool App::window_enabled() const { return !ng_modal_open(); }
 
 std::wstring App::pick_open(const wchar_t *filter, const std::wstring &title)
 {
+	if (pick_open_hook_) return pick_open_hook_(title);
 	NSOpenPanel *p = [NSOpenPanel openPanel];
 	p.canChooseFiles = YES;
 	p.canChooseDirectories = NO;
@@ -597,6 +598,7 @@ std::wstring App::pick_open(const wchar_t *filter, const std::wstring &title)
 
 std::wstring App::pick_save(const wchar_t *, const wchar_t *ext, const std::wstring &name, const std::wstring &title)
 {
+	if (pick_save_hook_) return pick_save_hook_(title);
 	std::wstring at = name;
 	for (;;) {
 		NSSavePanel *p = [NSSavePanel savePanel];

@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <utility>
 
 #include "app.h"
 #include "form.h"
@@ -126,6 +127,7 @@ void App::learn_command(int id)
 		set_status(lang::t("learn.no_engine"));
 		return;
 	}
+	JobFiles files;
 	const std::string xy = " " + std::to_string(loss_x_) + " " + std::to_string(loss_y_);
 	std::string c;
 	std::wstring warning;
@@ -147,30 +149,36 @@ void App::learn_command(int id)
 	case cmd::LearnCheck: {
 		const std::wstring f = pick_open(L"*.txt;*.ggf;*.sgf;*.pgn;*.wtb;*.edx\0*.txt;*.ggf;*.sgf;*.pgn;*.wtb;*.edx\0*.*\0*.*\0");
 		if (f.empty()) return;
-		const auto p = engine_path_or_say(f, FileUse::Read, 0);  // the engine reads the name up to a space
+		const auto p = engine_path_or_say(f, FileUse::Read, 0, &files);  // the engine reads the name up to a space
 		if (!p) return;
 		c = std::string(id == cmd::LearnAdd ? "book add " : id == cmd::LearnLearn ? "book learn " : "book check ") + *p;
 		break;
 	}
 	default:
-		if (!book_job(id, &c, &warning)) return;
+		if (!book_job(id, &c, &warning, &files)) return;
 		break;
 	}
 	std::wstring ask = lang::f("learn.ask", {engine_text(c), book_file()});
 	if (!warning.empty()) ask += L"\n\n" + warning;
 	if (message(ask, MB_OKCANCEL | (warning.empty() ? MB_ICONQUESTION : MB_ICONWARNING)) != IDOK)
 		return;
-	start_learning(c);
+	if (refuse_while_book_busy()) return;
+	if (!eng_[0].alive) {
+		set_status(lang::t("learn.no_engine"));
+		return;
+	}
+	start_learning(c, &files);
 }
 
 // the engine plays the game up to the place shown (the commands start from there; book store keeps the game)
-void App::start_learning(const std::string &command)
+void App::start_learning(const std::string &command, JobFiles *files)
 {
-	start_learning_at(command, game_.start(), moves_to_cursor());
+	start_learning_at(command, game_.start(), moves_to_cursor(), false, files);
 }
 
 // the commands (one or more lines) from the position after `moves` from `start`
-void App::start_learning_at(const std::string &command, const Position &start, const std::string &moves, bool keeps_book)
+void App::start_learning_at(const std::string &command, const Position &start, const std::string &moves, bool keeps_book,
+                            JobFiles *files)
 {
 	// (set for each command: a command that ended another way than by its end marker leaves nothing for the next one)
 	learn_keeps_book_ = keeps_book;
@@ -179,6 +187,7 @@ void App::start_learning_at(const std::string &command, const Position &start, c
 	eng_[0].board.reset();
 	out += command + "\n";
 	learn_end_id_ = new_id();
+	if (files) commit_job_files(0, learn_end_id_, *files);
 	out += "echo M" + std::to_string(learn_end_id_) + "\n";  // answered when the command has ended
 	learning_ = true;
 	// a command that may replace the book file: the file is closed before the engine reads it (a handle on the file, even
@@ -259,10 +268,10 @@ void App::learning_line(const std::string &line)
 void App::learning_ended()
 {
 	const auto s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - learn_t0_).count();
+	const int job = std::exchange(learn_end_id_, 0);
 	learning_ = false;
-	learn_end_id_ = 0;
 	log(lang::f(learn_keeps_book_ ? "devexp.ended" : "learn.ended", {engine_text(learn_cmd_), std::to_wstring(s / 60), std::to_wstring(s % 60)}));
-	finish_moves(0);
+	finish_moves(0, true, job);
 	learn_progress_.clear();
 	if (!learn_keeps_book_) {  // the book has changed: its analyses again
 		cache_.clear_book();
@@ -294,16 +303,16 @@ void App::stop_learning()
 	if (message(lang::f("learn.ask_stop", {when}), MB_OKCANCEL | MB_ICONWARNING) != IDOK)
 		return;
 	// a book command takes no input to stop: the engine itself is ended, then started again
+	const int job = std::exchange(learn_end_id_, 0);
 	eng_[0].proc.close(0);
 	eng_[0].alive = false;
 	learning_ = false;
 	queue_running_ = false;  // the jobs left stay in the queue
-	learn_end_id_ = 0;
 	learn_progress_.clear();
 	forget_main_requests();
 	cache_.clear_book();
 	log(lang::t("learn.stopped"));
-	finish_moves(0, false);  // (stopped: the files it would replace stay as they are)
+	finish_moves(0, false, job);  // (stopped: the files it would replace stay as they are)
 	start_engines();
 	update_menu();
 	position_changed();
@@ -346,6 +355,7 @@ void App::continue_learning()
 	}
 	if (message(lang::f("learn.ask_continue", {saved.path, local_time(saved.time), widen(kept)}), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
 		return;
+	if (learning_ || load_wait_.end_id || !eng_[0].alive) return;
 	const auto path = engine_path_or_say(saved.path, FileUse::Read, 0);  // the engine reads the name up to a space
 	if (!path) return;
 	// the learning goes on only when the file is loaded: else it would go on with the book as it was. A marker after

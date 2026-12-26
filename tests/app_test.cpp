@@ -3932,6 +3932,232 @@ static void test_frame_came_no_extra_wait()
 	DestroyWindow(a->hwnd_);
 }
 
+// Temporary copies and moves_after_job_ entries prepared before a job starts are cancelled (only their own) when a
+// dialog is cancelled, a script command fails mid-way, or the job fails to start; they never overwrite a file when a
+// later job finishes and never disturb a job already running.
+static void test_aborted_job_files()
+{
+	auto a = make_app();
+	auto set_tool_exe = [&](const std::wstring &exe) {
+		for (const char *sec : {"nikque", "newedax"}) {
+			a->ini_.set(sec, "dir", narrow(a->temp_dir_));
+			a->ini_.set(sec, "exe", narrow(exe));
+			a->ini_.set(sec, "eval", narrow(self));
+		}
+	};
+	set_tool_exe(self);
+	const std::wstring dir = a->temp_dir_ + L"\\ng abort sp";
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	make_dir(dir);
+	const std::wstring games = dir + L"\\my games.txt";
+	const std::wstring other = dir + L"\\other games.txt";
+	const std::wstring book = dir + L"\\my book.dat";
+	const std::wstring exp = dir + L"\\book export.txt";
+	auto count_temp = [&](const wchar_t *prefix) {
+		int n = 0;
+		for (const auto &e : std::filesystem::directory_iterator(a->temp_dir_, ec)) {
+			const std::wstring name = e.path().filename().wstring();
+			if (name.starts_with(prefix) && name != L"ng abort sp") ++n;
+		}
+		return n;
+	};
+	std::string text;
+
+	// 1) BaseComplete cancelled at the rewrite confirmation dialog
+	CHECK(write_file(games, "old1\n"));
+	a->pick_open_hook_ = [&](const std::wstring &) { return games; };
+	a->message_hook_ = [&](const std::wstring &, UINT) { return IDCANCEL; };
+	const int temp_before_1 = count_temp(L"f");
+	a->base_command(cmd::BaseComplete);
+	CHECK(a->moves_after_job_.empty() && count_temp(L"f") == temp_before_1);
+	CHECK(write_file(games, "new1\n"));
+	CHECK(a->start_tool("bench 1", L"bench"));
+	a->tool_ended(false);
+	CHECK(read_file(games, &text) && text == "new1\n");
+
+	// 2) BaseCorrect cancelled at empties dialog, at rewrite confirmation dialog, and when start_tool fails
+	CHECK(write_file(games, "old2\n"));
+	a->number_hook_ = [&](const std::wstring &) -> std::optional<int> { return std::nullopt; };
+	a->base_command(cmd::BaseCorrect);
+	CHECK(a->moves_after_job_.empty() && count_temp(L"f") == temp_before_1);
+	CHECK(write_file(games, "new2\n"));
+	CHECK(a->start_tool("bench 1", L"bench"));
+	a->tool_ended(false);
+	CHECK(read_file(games, &text) && text == "new2\n");
+
+	CHECK(write_file(games, "old3\n"));
+	a->number_hook_ = [&](const std::wstring &) -> std::optional<int> { return 24; };
+	a->message_hook_ = [&](const std::wstring &, UINT) { return IDCANCEL; };
+	a->base_command(cmd::BaseCorrect);
+	CHECK(a->moves_after_job_.empty() && count_temp(L"f") == temp_before_1);
+	CHECK(write_file(games, "new3\n"));
+	CHECK(a->start_tool("bench 1", L"bench"));
+	a->tool_ended(false);
+	CHECK(read_file(games, &text) && text == "new3\n");
+
+	CHECK(write_file(games, "old4\n"));
+	set_tool_exe(dir + L"\\missing-tool.exe");
+	a->message_hook_ = [&](const std::wstring &, UINT) { return IDOK; };
+	a->base_command(cmd::BaseCorrect);
+	CHECK(a->moves_after_job_.empty() && count_temp(L"f") == temp_before_1);
+	set_tool_exe(self);
+	CHECK(write_file(games, "new4\n"));
+	CHECK(a->start_tool("bench 1", L"bench"));
+	a->tool_ended(false);
+	CHECK(read_file(games, &text) && text == "new4\n");
+
+	// 3) While another tool job is running, a failed BaseComplete cancels only its own staged files
+	CHECK(write_file(other, "other_old\n") && write_file(games, "games_old\n"));
+	a->script_dir_ = dir;
+	std::wstring err;
+	CHECK(a->script_command("tool base correct \"other games.txt\" 24", 1, &err));
+	CHECK(a->tool_busy_ && a->tool_end_id_ > 0 && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == other &&
+	      a->moves_after_job_[0].job == a->tool_end_id_);
+	const std::wstring running_tmp = a->moves_after_job_.empty() ? std::wstring() : a->moves_after_job_[0].from;
+	const int temp_while_running = count_temp(L"f");
+	a->pick_open_hook_ = [&](const std::wstring &) { return games; };
+	a->message_hook_ = [&](const std::wstring &, UINT) { return IDOK; };
+	a->base_command(cmd::BaseComplete);  // start_tool fails: tool_busy_
+	CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == other);
+	CHECK(count_temp(L"f") == temp_while_running);
+	CHECK(!running_tmp.empty() && write_file(running_tmp, "other_new\n"));
+	CHECK(write_file(games, "games_keep\n"));
+	a->tool_ended(false);
+	CHECK(a->moves_after_job_.empty());
+	CHECK(read_file(other, &text) && text == "other_new\n");
+	CHECK(read_file(games, &text) && text == "games_keep\n");
+
+	// 3b) Failed start_tool on a .wtb file also cleans up its temporary subfolder and WTHOR.JOU copy
+	const std::wstring wtb = dir + L"\\my wthor.wtb", players = dir + L"\\WTHOR.JOU";
+	CHECK(write_file(wtb, "w_old") && write_file(players, "p_old"));
+	set_tool_exe(dir + L"\\missing-tool.exe");
+	const int temp_before_wtb = count_temp(L"f");
+	a->pick_open_hook_ = [&](const std::wstring &) { return wtb; };
+	a->message_hook_ = [&](const std::wstring &, UINT) { return IDOK; };
+	a->base_command(cmd::BaseComplete);
+	CHECK(a->moves_after_job_.empty() && count_temp(L"f") == temp_before_wtb);
+	set_tool_exe(self);
+
+	// 4) Script "tool" failing start_tool and script "edax" failing mid-way in for_engine
+	CHECK(write_file(games, "script_old\n"));
+	set_tool_exe(dir + L"\\missing-tool.exe");
+	const int temp_before_script = count_temp(L"f");
+	CHECK(!a->script_command("tool base correct \"my games.txt\" 24", 1, &err));
+	CHECK(a->moves_after_job_.empty() && count_temp(L"f") == temp_before_script);
+	set_tool_exe(self);
+	CHECK(write_file(games, "script_new\n"));
+	CHECK(a->start_tool("bench 1", L"bench"));
+	a->tool_ended(false);
+	CHECK(read_file(games, &text) && text == "script_new\n");
+
+	start_engine(*a);
+	CHECK(!a->script_command("edax book save \"my book.dat\" \"unclosed", 1, &err));
+	CHECK(a->moves_after_job_.empty());
+
+	// 5) learn_command (LearnExport / BookSaveAs) cancelled at confirmation leaves no move or temp folder
+	const int r_before = count_temp(L"r");
+	a->log_.clear();
+	a->pick_save_hook_ = [&](const std::wstring &) { return exp; };
+	a->message_hook_ = [&](const std::wstring &, UINT) { return IDCANCEL; };
+	a->learn_command(cmd::LearnExport);
+	CHECK(a->moves_after_job_.empty() && count_temp(L"r") == r_before);
+	a->start_learning("book negamax");
+	a->learning_ended();
+	CHECK(!logged(*a, lang::f("log.file_not_replaced", {exp})));
+
+	a->pick_save_hook_ = [&](const std::wstring &) { return book; };
+	a->learn_command(cmd::BookSaveAs);
+	CHECK(a->moves_after_job_.empty());
+
+	a->eng_[0].proc.close(0);
+	std::filesystem::remove_all(dir, ec);
+}
+
+// Script "base append" and "base unique" treat their second file like "base convert": FileUse::Rewrite when it
+// already exists (whether the first file is quoted or not), and FileUse::Read for the first file.
+static void test_script_base_append_unique()
+{
+	auto a = make_app();
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(a->temp_dir_));
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	const std::wstring dir = a->temp_dir_ + L"\\ng baseau sp";
+	const std::wstring in = dir + L"\\in.txt", spaced_in = dir + L"\\my in.txt", out = dir + L"\\my out.txt";
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	make_dir(dir);
+	CHECK(write_file(in, "f5d6\n") && write_file(spaced_in, "f5d6\n") && write_file(out, "e6f4\n"));
+	a->script_dir_ = dir;
+	std::wstring err;
+	std::string copy;
+	for (const char *sub : {"append", "unique"}) {
+		const std::string base = std::string("tool base ") + sub + " ";
+		// first unquoted, second quoted: second is FileUse::Rewrite
+		CHECK(a->script_command(base + "in.txt \"my out.txt\"", 1, &err));
+		CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == out);
+		if (!a->moves_after_job_.empty()) CHECK(read_file(a->moves_after_job_[0].from, &copy) && copy == "e6f4\n");
+		a->stop_tool();
+		CHECK(a->moves_after_job_.empty());
+		// both quoted: first is Read, second is Rewrite
+		CHECK(a->script_command(base + "\"my in.txt\" \"my out.txt\"", 1, &err));
+		CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == out);
+		a->stop_tool();
+		// only first quoted: first is Read
+		CHECK(a->script_command(base + "\"my in.txt\" out2.txt", 1, &err));
+		CHECK(a->tool_busy_ && a->moves_after_job_.empty());
+		a->stop_tool();
+	}
+	std::filesystem::remove_all(dir, ec);
+}
+
+// A .wtb file routed through the temporary folder under FileUse::Rewrite brings its sibling WTHOR.JOU into the same
+// temporary subfolder and moves it back alongside the rewritten .wtb file, just like FileUse::Replace.
+static void test_rewrite_wthor_jou()
+{
+	auto a = make_app();
+	const std::wstring dir = a->temp_dir_ + L"\\ng wtb rw sp";
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	make_dir(dir);
+	const std::wstring wtb = dir + L"\\my games.wtb", wtb_up = dir + L"\\MY UPPER.WTB", players = dir + L"\\WTHOR.JOU";
+	std::string text;
+
+	// existing WTHOR.JOU is copied next to the temporary .wtb and moved back on finish_moves
+	CHECK(write_file(wtb, "wtb_old") && write_file(players, "p1"));
+	const auto p = a->engine_path_or_say(wtb, App::FileUse::Rewrite, 2);
+	CHECK(p && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) {
+		const App::PendingMove &m = a->moves_after_job_.back();
+		CHECK(m.to == wtb && m.also_to == players && !m.also_from.empty());
+		const size_t s1 = m.from.find_last_of(L"\\/"), s2 = m.also_from.find_last_of(L"\\/");
+		CHECK(s1 != std::wstring::npos && s2 != std::wstring::npos && m.from.substr(0, s1) == m.also_from.substr(0, s2));
+		CHECK(read_file(m.from, &text) && text == "wtb_old");
+		CHECK(read_file(m.also_from, &text) && text == "p1");
+		CHECK(write_file(m.from, "wtb_new") && write_file(m.also_from, "p2"));
+		a->finish_moves(2, true);
+		CHECK(a->moves_after_job_.empty());
+		CHECK(read_file(wtb, &text) && text == "wtb_new" && read_file(players, &text) && text == "p2");
+	}
+
+	// uppercase .WTB without an existing WTHOR.JOU: a newly created WTHOR.JOU is also moved back
+	delete_file(players);
+	CHECK(write_file(wtb_up, "up_old"));
+	const auto q = a->engine_path_or_say(wtb_up, App::FileUse::Rewrite, 2);
+	CHECK(q && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) {
+		const App::PendingMove &m = a->moves_after_job_.back();
+		CHECK(m.also_to == players && !m.also_from.empty() && !path_exists(m.also_from));
+		CHECK(write_file(m.from, "up_new") && write_file(m.also_from, "p_created"));
+		a->finish_moves(2, true);
+		CHECK(a->moves_after_job_.empty());
+		CHECK(read_file(wtb_up, &text) && text == "up_new" && read_file(players, &text) && text == "p_created");
+	}
+	std::filesystem::remove_all(dir, ec);
+}
+
 int main(int argc, char **argv)
 {
 	wchar_t exe[MAX_PATH * 4];
@@ -4139,6 +4365,12 @@ int main(int argc, char **argv)
 	test_tool_nobook_path();
 	std::printf("%s\n", "test_frame_came_no_extra_wait");
 	test_frame_came_no_extra_wait();
+	std::printf("%s\n", "test_aborted_job_files");
+	test_aborted_job_files();
+	std::printf("%s\n", "test_script_base_append_unique");
+	test_script_base_append_unique();
+	std::printf("%s\n", "test_rewrite_wthor_jou");
+	test_rewrite_wthor_jou();
 	std::printf("%s\n", "test_hits_next_prev");
 	test_hits_next_prev();
 	std::printf("%s\n", "test_requests_wait_for_book");

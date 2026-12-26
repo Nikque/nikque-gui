@@ -526,6 +526,7 @@ bool App::window_enabled() const { return !modal_open(); }
 
 std::wstring App::pick_open(const wchar_t *filter, const std::wstring &title)
 {
+	if (pick_open_hook_) return pick_open_hook_(title);
 	GtkWidget *d = gtk_file_chooser_dialog_new(narrow(title.empty() ? lang::t("app.title") : title).c_str(), dialog_parent(),
 	                                           GTK_FILE_CHOOSER_ACTION_OPEN, g_dgettext("gtk30", "_Cancel"), GTK_RESPONSE_CANCEL,
 	                                           g_dgettext("gtk30", "_Open"), GTK_RESPONSE_ACCEPT, nullptr);
@@ -535,6 +536,7 @@ std::wstring App::pick_open(const wchar_t *filter, const std::wstring &title)
 
 std::wstring App::pick_save(const wchar_t *filter, const wchar_t *ext, const std::wstring &name, const std::wstring &title)
 {
+	if (pick_save_hook_) return pick_save_hook_(title);
 	std::wstring at = name;
 	for (;;) {
 		GtkWidget *d = gtk_file_chooser_dialog_new(narrow(title.empty() ? lang::t("app.title") : title).c_str(), dialog_parent(),

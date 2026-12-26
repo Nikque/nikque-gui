@@ -466,11 +466,17 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 	}
 	// the command for the engine in its code page; file names in "..." (also with spaces) are given to it as it can
 	// open them: a file there is read (rewritten by base correct and complete, and added to as the second file of base
-	// convert; written whole by book save and export), a file not there is written
-	auto for_engine = [&](const std::string &cmd, int role, std::string *out) -> const char * {
-		const bool rewrites = cmd.starts_with("base correct") || cmd.starts_with("base complete");
-		const bool converts = cmd.starts_with("base convert ") || cmd.starts_with("base convert\t");
-		const bool writes = cmd.starts_with("book save") || cmd.starts_with("book export");
+	// convert, append and unique; written whole by book save and export), a file not there is written
+	auto for_engine = [&](const std::string &cmd, int role, std::string *out, JobFiles *files) -> const char * {
+		const size_t p0 = cmd.find_first_not_of(" \t");
+		const size_t e0 = p0 == std::string::npos ? cmd.size() : std::min(cmd.find_first_of(" \t", p0), cmd.size());
+		const size_t p1 = cmd.find_first_not_of(" \t", e0);
+		const size_t e1 = p1 == std::string::npos ? cmd.size() : std::min(cmd.find_first_of(" \t", p1), cmd.size());
+		const std::string w0 = p0 == std::string::npos ? std::string() : lower(cmd.substr(p0, e0 - p0));
+		const std::string w1 = p1 == std::string::npos ? std::string() : lower(cmd.substr(p1, e1 - p1));
+		const bool rewrites = w0 == "base" && (w1 == "correct" || w1 == "complete");
+		const bool two_out = w0 == "base" && (w1 == "convert" || w1 == "append" || w1 == "unique");
+		const bool writes = (w0 == "book" || w0 == "b") && (w1 == "save" || w1 == "export");
 		std::string r;
 		size_t i = 0;
 		for (size_t a; (a = cmd.find('"', i)) != std::string::npos;) {
@@ -480,10 +486,10 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 			if (!text) return "err.command_letters";
 			const std::wstring f = path(cmd.substr(a + 1, b - a - 1));
 			const bool there = path_exists(f);
-			const bool convert_out =
-				converts && std::string_view(cmd).substr(12, a - 12).find_first_not_of(" \t") != std::string_view::npos;
-			const FileUse use = !there || writes ? FileUse::Write : rewrites || convert_out ? FileUse::Rewrite : FileUse::Read;
-			const auto p = engine_path_or_say(f, use, role);
+			const bool second_out =
+				two_out && a > e1 && std::string_view(cmd).substr(e1, a - e1).find_first_not_of(" \t") != std::string_view::npos;
+			const FileUse use = !there || writes ? FileUse::Write : rewrites || second_out ? FileUse::Rewrite : FileUse::Read;
+			const auto p = engine_path_or_say(f, use, role, files);
 			if (!p) return "script.bad_file";
 			r += *text + *p;
 			i = b + 1;
@@ -517,17 +523,19 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 	if (c == "edax") {
 		if (!eng_[0].alive) return bad("learn.no_engine");
 		if (learning_) return bad("learn.busy");
+		JobFiles files;
 		std::string cmd;
-		if (const char *e = for_engine(rest_after(line, 1), 0, &cmd)) return bad(e);
-		start_learning(cmd);
+		if (const char *e = for_engine(rest_after(line, 1), 0, &cmd, &files)) return bad(e);
+		start_learning(cmd, &files);
 		wait(ScriptWait::Learn);
 		return true;
 	}
 	if (c == "tool") {
 		if (tool_busy_) return bad("tool.busy");
+		JobFiles files;
 		std::string cmd;
-		if (const char *e = for_engine(rest_after(line, 1), 2, &cmd)) return bad(e);
-		if (!start_tool(cmd, widen(rest_after(line, 1)))) return bad("tool.not_started");  // (busy: looked at above)
+		if (const char *e = for_engine(rest_after(line, 1), 2, &cmd, &files)) return bad(e);
+		if (!start_tool(cmd, widen(rest_after(line, 1)), &files)) return bad("tool.not_started");  // (busy: looked at above)
 		wait(ScriptWait::Tool);
 		return true;
 	}

@@ -373,7 +373,8 @@ void App::close_main_engine(std::function<void()> then)
 	s.alive = s.lost = false;
 	s.board.reset();
 	forget_main_requests();
-	if (learning_) finish_moves(0, false);  // (closed in the middle of a job)
+	const int job = std::exchange(learn_end_id_, 0);
+	if (learning_) finish_moves(0, false, job);  // (closed in the middle of a job)
 	learning_ = false;
 	if (!save) {
 		s.book_changed = false;
@@ -488,6 +489,8 @@ void App::stop_engines(std::function<void()> then)
 		s.board.reset();
 	}
 	hint_busy_ = hint_accept_ = hint_background_ = false;
+	const int tool_job = std::exchange(tool_end_id_, 0);
+	if (tool_busy_) finish_moves(2, false, tool_job);
 	tool_busy_ = false;
 	com_thinking_ = com_pondering_ = com_waiting_book_ = com_accept_ = false;
 	com_book_move_ = kNoMove;
@@ -1196,7 +1199,8 @@ void App::on_engine(WPARAM tag, LPARAM event)
 		if (role == 0) {
 			if (load_wait_.end_id) load_answered(true);  // (first: forget_main_requests forgets it)
 			forget_main_requests();
-			if (learning_) finish_moves(0, false);  // (ended in the middle of a job: what it wrote is not put in place)
+			const int job = std::exchange(learn_end_id_, 0);
+			if (learning_) finish_moves(0, false, job);  // (ended in the middle of a job: what it wrote is not put in place)
 			learning_ = false;
 			queue_running_ = false;
 		} else {

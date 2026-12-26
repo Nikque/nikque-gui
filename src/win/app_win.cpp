@@ -244,6 +244,7 @@ void App::set_window_icon()
 
 std::wstring App::pick_open(const wchar_t *patterns_or_filter, const std::wstring &title)
 {
+	if (pick_open_hook_) return pick_open_hook_(title);
 	wchar_t file[MAX_PATH * 4] = L"";
 	OPENFILENAMEW of{sizeof of};
 	of.hwndOwner = hwnd_;
@@ -258,6 +259,7 @@ std::wstring App::pick_open(const wchar_t *patterns_or_filter, const std::wstrin
 std::wstring App::pick_save(const wchar_t *patterns_or_filter, const wchar_t *ext, const std::wstring &name,
                             const std::wstring &title)
 {
+	if (pick_save_hook_) return pick_save_hook_(title);
 	wchar_t file[MAX_PATH * 4] = L"";
 	wcsncpy_s(file, name.c_str(), _TRUNCATE);
 	OPENFILENAMEW of{sizeof of};

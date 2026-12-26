@@ -4,6 +4,8 @@
 #include "platform.h"
 
 #include <cwctype>
+#include <filesystem>
+#include <utility>
 
 #include "app.h"
 #include "form.h"
@@ -68,32 +70,100 @@ bool has_book_command(std::string_view commands)
 	return false;
 }
 
+void remove_empty_dir(const std::wstring &dir)
+{
+	if (dir.empty()) return;
+	std::error_code ec;
+	std::filesystem::remove(dir, ec);
+}
+
+bool is_wthor_ext(std::wstring_view ext)
+{
+	if (ext.size() != 4 || ext[0] != L'.') return false;
+	return std::towlower(ext[1]) == L'w' && std::towlower(ext[2]) == L't' && std::towlower(ext[3]) == L'b';
+}
+
+// Copies the players file of `path`'s folder (WTHOR.JOU) into `dir` when it exists, and records the pair on `m`.
+bool prepare_wthor_players(const std::wstring &path, size_t slash, const std::wstring &dir, App::PendingMove &m)
+{
+	const std::wstring players = path_join(slash == std::wstring::npos ? std::wstring() : path.substr(0, slash), L"WTHOR.JOU");
+	const std::wstring here = path_join(dir, L"WTHOR.JOU");
+	if (file_exists(players) && !copy_file(players, here)) return false;
+	m.also_from = here;
+	m.also_to = players;
+	return true;
+}
+
 }  // namespace
 
-std::optional<std::string> App::engine_path_or_say(const std::wstring &path, FileUse use, int role)
+void App::JobFiles::cancel()
 {
-	if (use == FileUse::Replace) return replace_path_or_say(path, role);
+	for (const PendingMove &m : moves) {
+		delete_file(m.from);
+		if (!m.also_from.empty()) delete_file(m.also_from);
+		remove_empty_dir(m.temp_dir);
+	}
+	for (const std::wstring &f : temp_files) delete_file(f);
+	release();
+}
+
+void App::commit_job_files(int role, int job, JobFiles &files)
+{
+	for (PendingMove &m : files.moves) {
+		m.role = role;
+		m.job = job;
+		moves_after_job_.push_back(std::move(m));
+	}
+	files.release();
+}
+
+std::optional<std::string> App::engine_path_or_say(const std::wstring &path, FileUse use, int role, JobFiles *staged)
+{
+	if (use == FileUse::Replace) return replace_path_or_say(path, role, staged);
 	// (a file the engine writes keeps its own name there: the engine writes another file and renames it to the name it
 	// was given, so a file given whole in its short form would stay under its short name)
 	if (auto p = engine_path(path, use == FileUse::Read)) return p;
 	// a drive without short names: the file goes through the temporary folder (the extension is kept: it
-	// tells the engine the form of the file)
+	// tells the engine the form of the file). A WThor file rewritten/written goes in a folder of its own with
+	// WTHOR.JOU, as with FileUse::Replace.
 	const size_t slash = path.find_last_of(L"\\/"), dot = path.find_last_of(L'.');
 	const std::wstring ext = dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash) ? path.substr(dot) : L"";
-	const std::wstring tmp = path_join(temp_dir_, L"f" + std::to_wstring(++temp_files_) + ext);
-	const auto tp = engine_path(tmp, false);
+	const bool wthor = use != FileUse::Read && is_wthor_ext(ext);
+	std::wstring dir, tmp;
+	bool made_dir = false;
+	std::optional<std::string> tp;
+	if (wthor) {
+		dir = path_join(temp_dir_, L"f" + std::to_wstring(++temp_files_));
+		tmp = path_join(dir, L"out" + ext);
+		made_dir = make_dir(dir);
+		if (made_dir || dir_exists(dir)) tp = engine_path(tmp, false);
+	} else {
+		tmp = path_join(temp_dir_, L"f" + std::to_wstring(++temp_files_) + ext);
+		tp = engine_path(tmp, false);
+	}
 	if (!tp) {
+		if (made_dir) remove_empty_dir(dir);
+		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
+		return std::nullopt;
+	}
+	PendingMove m{tmp, path, role};
+	m.temp_dir = dir;
+	if (wthor && !prepare_wthor_players(path, slash, dir, m)) {
+		if (made_dir) remove_empty_dir(dir);
 		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
 		return std::nullopt;
 	}
 	if (use != FileUse::Write) {
 		if (!copy_file(path, tmp)) {
+			if (!m.also_from.empty()) delete_file(m.also_from);
+			if (made_dir) remove_empty_dir(dir);
 			message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
 			return std::nullopt;
 		}
 		log(lang::f("log.file_via_temp", {path}));
 	}
-	if (use != FileUse::Read) moves_after_job_.push_back({tmp, path, role});  // written there, then moved
+	if (use != FileUse::Read) (staged ? staged->moves : moves_after_job_).push_back(std::move(m));  // written there, then moved
+	else if (staged) staged->temp_files.push_back(tmp);
 	return tp;
 }
 
@@ -101,38 +171,36 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 // engine adds to a file already there), and it takes the place of the file only when the job has ended well
 // (finish_moves); the file there stays as it was when the job is not started, is stopped or says an error. A WThor
 // file goes with the players of its folder (WTHOR.JOU), which the engine reads and adds to.
-std::optional<std::string> App::replace_path_or_say(const std::wstring &path, int role)
+std::optional<std::string> App::replace_path_or_say(const std::wstring &path, int role, JobFiles *staged)
 {
 	const size_t slash = path.find_last_of(L"\\/"), dot = path.find_last_of(L'.');
-	std::wstring ext = dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash) ? path.substr(dot) : L"";
+	const std::wstring ext = dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash) ? path.substr(dot) : L"";
 	const std::wstring dir = path_join(temp_dir_, L"r" + std::to_wstring(++temp_files_));
 	const std::wstring tmp = path_join(dir, L"out" + ext);
 	std::optional<std::string> tp;
-	if (make_dir(dir) || dir_exists(dir)) tp = engine_path(tmp, false);
+	const bool made_dir = make_dir(dir);
+	if (made_dir || dir_exists(dir)) tp = engine_path(tmp, false);
 	if (!tp) {
+		if (made_dir) remove_empty_dir(dir);
 		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
 		return std::nullopt;
 	}
 	PendingMove m{tmp, path, role, true};
-	for (auto &c : ext) c = static_cast<wchar_t>(std::towlower(c));
-	if (ext == L".wtb") {
-		const std::wstring players = path_join(slash == std::wstring::npos ? std::wstring() : path.substr(0, slash), L"WTHOR.JOU");
-		const std::wstring here = path_join(dir, L"WTHOR.JOU");
-		if (file_exists(players) && !copy_file(players, here)) {
-			message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
-			return std::nullopt;
-		}
-		m.also_from = here;
-		m.also_to = players;
+	m.temp_dir = dir;
+	if (is_wthor_ext(ext) && !prepare_wthor_players(path, slash, dir, m)) {
+		if (made_dir) remove_empty_dir(dir);
+		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
+		return std::nullopt;
 	}
-	moves_after_job_.push_back(std::move(m));
+	(staged ? staged->moves : moves_after_job_).push_back(std::move(m));
 	return tp;
 }
 
 void App::job_error(int role)
 {
+	const int job = role == 2 ? tool_end_id_ : role == 0 ? learn_end_id_ : 0;
 	for (auto &m : moves_after_job_)
-		if (m.role == role && m.replace) m.failed = true;
+		if (m.role == role && m.job == job && m.replace) m.failed = true;
 }
 
 namespace {
@@ -178,10 +246,10 @@ bool put_in_place(const std::wstring &from, const std::wstring &to)
 
 // after a job of the engine: the files it wrote in the temporary folder go to their places (a file that replaces
 // another only when the job has ended well and said no error)
-void App::finish_moves(int role, bool ended_well)
+void App::finish_moves(int role, bool ended_well, int job)
 {
 	for (auto it = moves_after_job_.begin(); it != moves_after_job_.end();) {
-		if (it->role != role) {
+		if (it->role != role || it->job != job) {
 			++it;
 			continue;
 		}
@@ -194,7 +262,10 @@ void App::finish_moves(int role, bool ended_well)
 			bool ok = it->also_from.empty() || !path_exists(it->also_from) || put_in_place(it->also_from, it->also_to);
 			ok = ok && put_in_place(it->from, it->to);
 			log(lang::f(ok ? "log.file_moved" : "log.file_not_moved", {it->to, it->from}));
+		} else if (!it->also_from.empty()) {
+			delete_file(it->also_from);
 		}
+		remove_empty_dir(it->temp_dir);
 		it = moves_after_job_.erase(it);
 	}
 }
@@ -221,7 +292,7 @@ void App::open_log()
 
 // ---- the tool engine
 
-bool App::start_tool(const std::string &commands, const std::wstring &label)
+bool App::start_tool(const std::string &commands, const std::wstring &label, JobFiles *files)
 {
 	if (tool_busy_) {
 		message(lang::t("tool.busy"), MB_ICONINFORMATION);
@@ -249,6 +320,7 @@ bool App::start_tool(const std::string &commands, const std::wstring &label)
 		return false;
 	}
 	tool_end_id_ = new_id();
+	if (files) commit_job_files(2, tool_end_id_, *files);
 	std::string out = "mode 3\nsetboard " + game_.now().to_board_string() + "\n" + commands;
 	if (!out.ends_with('\n')) out += '\n';
 	out += "echo M" + std::to_string(tool_end_id_) + "\n";  // answered when the commands have ended
@@ -276,12 +348,12 @@ void App::tool_line(const std::string &line)
 void App::tool_ended(bool stopped)
 {
 	const auto s = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - tool_t0_).count();
+	const int job = std::exchange(tool_end_id_, 0);
 	tool_busy_ = false;
-	tool_end_id_ = 0;
 	log(lang::f(stopped ? "tool.stopped" : "tool.ended", {tool_label_, std::to_wstring(s / 60), std::to_wstring(s % 60)}));
 	eng_[2].proc.close(stopped ? 0 : 2000);
 	eng_[2].alive = false;
-	finish_moves(2, !stopped);
+	finish_moves(2, !stopped, job);
 	delete_file(path_join(temp_dir_, L"nobook-tool.dat"));
 	update_menu();
 	invalidate();
@@ -300,13 +372,14 @@ void App::tool_command(int id)
 		stop_tool();
 		return;
 	}
+	JobFiles files;
 	std::string c;
 	std::wstring label;
 	switch (id) {
 	case cmd::ToolSolve: {
 		const std::wstring f = pick_open(file_filter("filter.obf", L"*.obf").c_str(), t("menu.tool.solve"));
 		if (f.empty()) return;
-		const auto p = engine_path_or_say(f, FileUse::Read, 2);
+		const auto p = engine_path_or_say(f, FileUse::Read, 2, &files);
 		if (!p) return;
 		c = "solve " + *p;
 		label = L"solve " + file_name(f);
@@ -352,7 +425,7 @@ void App::tool_command(int id)
 	}
 	default: return;
 	}
-	start_tool(c, label);
+	start_tool(c, label, &files);
 }
 
 // ---- the base commands (files of games), on the tool engine
@@ -360,28 +433,22 @@ void App::tool_command(int id)
 void App::base_command(int id)
 {
 	using lang::t;
+	JobFiles files;
 	const std::wstring games = file_filter("filter.games", kGames);
-	auto in_file = [&](const std::wstring &title, bool rewrite = false) -> std::optional<std::pair<std::wstring, std::string>> {
-		const std::wstring f = pick_open(games.c_str(), title);
-		if (f.empty()) return std::nullopt;
-		auto p = engine_path_or_say(f, rewrite ? FileUse::Rewrite : FileUse::Read, 2);
-		if (!p) return std::nullopt;
-		return std::pair{f, *p};
-	};
-	// the engine adds to a file already there: it writes a new one, which takes the place of the file the dialog
-	// confirmed to replace when the job has ended well
-	auto out_file = [&](const std::wstring &title, const std::wstring &in, const wchar_t *pat, const char *fkey,
-	                    const wchar_t *ext) -> std::optional<std::string> {
+	auto pick_in = [&](const std::wstring &title) -> std::wstring { return pick_open(games.c_str(), title); };
+	auto pick_out = [&](const std::wstring &title, const std::wstring &in, const wchar_t *pat, const char *fkey,
+	                    const wchar_t *ext) -> std::wstring {
 		const std::wstring flt = file_filter(fkey, pat);
 		const std::wstring f = pick_save(flt.c_str(), ext, L"", title);
-		if (f.empty()) return std::nullopt;
+		if (f.empty()) return {};
 		if (same_file(f, in)) {
 			message(t("base.same_file"), MB_ICONWARNING);
-			return std::nullopt;
+			return {};
 		}
-		return engine_path_or_say(f, FileUse::Replace, 2);
+		return f;
 	};
 	auto empties = [&](const std::wstring &title) {
+		if (number_hook_) return number_hook_(title);
 		return ask_number(hwnd_, title, t("base.empties"), ini_.get_int("tools", "base_empties", 24, 0, 60), 0, 60, t("base.empties.note"));
 	};
 	auto rewrites = [&](const std::wstring &f) {
@@ -392,61 +459,77 @@ void App::base_command(int id)
 	case cmd::BaseConvert:
 	case cmd::BaseUnique: {
 		const std::wstring title = t(id == cmd::BaseConvert ? "menu.base.convert" : "menu.base.unique");
-		auto in = in_file(title);
-		if (!in) return;
-		auto out = out_file(title, in->first, kGames, "filter.games", L"txt");
-		if (!out) return;
-		c = std::string(id == cmd::BaseConvert ? "base convert " : "base unique ") + in->second + " " + *out;
+		const std::wstring in = pick_in(title);
+		if (in.empty()) return;
+		const std::wstring out = pick_out(title, in, kGames, "filter.games", L"txt");
+		if (out.empty()) return;
+		const auto pin = engine_path_or_say(in, FileUse::Read, 2, &files);
+		if (!pin) return;
+		const auto pout = engine_path_or_say(out, FileUse::Replace, 2, &files);
+		if (!pout) return;
+		c = std::string(id == cmd::BaseConvert ? "base convert " : "base unique ") + *pin + " " + *pout;
 		break;
 	}
 	case cmd::BaseCompare: {
-		auto a = in_file(t("menu.base.compare"));
-		if (!a) return;
-		auto b = in_file(t("menu.base.compare"));
-		if (!b) return;
-		c = "base compare " + a->second + " " + b->second;
+		const std::wstring a = pick_in(t("menu.base.compare"));
+		if (a.empty()) return;
+		const std::wstring b = pick_in(t("menu.base.compare"));
+		if (b.empty()) return;
+		const auto pa = engine_path_or_say(a, FileUse::Read, 2, &files);
+		if (!pa) return;
+		const auto pb = engine_path_or_say(b, FileUse::Read, 2, &files);
+		if (!pb) return;
+		c = "base compare " + *pa + " " + *pb;
 		break;
 	}
 	case cmd::BaseCheck:
 	case cmd::BaseCorrect: {
 		const std::wstring title = t(id == cmd::BaseCheck ? "menu.base.check" : "menu.base.correct");
-		auto in = in_file(title, id == cmd::BaseCorrect);
-		if (!in) return;
+		const std::wstring in = pick_in(title);
+		if (in.empty()) return;
 		const auto n = empties(title);
 		if (!n) return;
 		ini_.set_int("tools", "base_empties", *n);
-		if (id == cmd::BaseCorrect && !rewrites(in->first)) return;
-		c = std::string(id == cmd::BaseCheck ? "base check " : "base correct ") + in->second + " " + std::to_string(*n);
+		if (id == cmd::BaseCorrect && !rewrites(in)) return;
+		const auto pin = engine_path_or_say(in, id == cmd::BaseCorrect ? FileUse::Rewrite : FileUse::Read, 2, &files);
+		if (!pin) return;
+		c = std::string(id == cmd::BaseCheck ? "base check " : "base correct ") + *pin + " " + std::to_string(*n);
 		break;
 	}
 	case cmd::BaseComplete: {
-		auto in = in_file(t("menu.base.complete"), true);
-		if (!in || !rewrites(in->first)) return;
-		c = "base complete " + in->second;
+		const std::wstring in = pick_in(t("menu.base.complete"));
+		if (in.empty() || !rewrites(in)) return;
+		const auto pin = engine_path_or_say(in, FileUse::Rewrite, 2, &files);
+		if (!pin) return;
+		c = "base complete " + *pin;
 		break;
 	}
 	case cmd::BaseProblem:
 	case cmd::BaseTofen: {
 		const std::wstring title = t(id == cmd::BaseProblem ? "menu.base.problem" : "menu.base.tofen");
-		auto in = in_file(title);
-		if (!in) return;
+		const std::wstring in = pick_in(title);
+		if (in.empty()) return;
 		const auto n = empties(title);
 		if (!n) return;
 		ini_.set_int("tools", "base_empties", *n);
-		auto out = id == cmd::BaseProblem ? out_file(title, in->first, L"*.obf", "filter.obf", L"obf")
-		                                  : out_file(title, in->first, L"*.fen;*.txt", "filter.fen", L"fen");
-		if (!out) return;
-		c = std::string(id == cmd::BaseProblem ? "base problem " : "base tofen ") + in->second + " " + std::to_string(*n) + " " + *out;
+		const std::wstring out = id == cmd::BaseProblem ? pick_out(title, in, L"*.obf", "filter.obf", L"obf")
+		                                                : pick_out(title, in, L"*.fen;*.txt", "filter.fen", L"fen");
+		if (out.empty()) return;
+		const auto pin = engine_path_or_say(in, FileUse::Read, 2, &files);
+		if (!pin) return;
+		const auto pout = engine_path_or_say(out, FileUse::Replace, 2, &files);
+		if (!pout) return;
+		c = std::string(id == cmd::BaseProblem ? "base problem " : "base tofen ") + *pin + " " + std::to_string(*n) + " " + *pout;
 		break;
 	}
 	default: return;
 	}
-	start_tool(c, engine_text(c));
+	start_tool(c, engine_text(c), &files);
 }
 
 // ---- the book commands of the menus that run on the main engine (like book learning)
 
-bool App::book_job(int id, std::string *command, std::wstring *warning)
+bool App::book_job(int id, std::string *command, std::wstring *warning, JobFiles *files)
 {
 	using lang::t;
 	const std::string xy = " " + std::to_string(loss_x_) + " " + std::to_string(loss_y_);
@@ -460,7 +543,7 @@ bool App::book_job(int id, std::string *command, std::wstring *warning)
 	case cmd::LearnMerge: {
 		const std::wstring f = pick_open(books.c_str(), t("menu.learn.merge"));
 		if (f.empty()) return false;
-		auto p = engine_path_or_say(f, FileUse::Read, 0);
+		auto p = engine_path_or_say(f, FileUse::Read, 0, files);
 		if (!p) return false;
 		*command = "book merge " + *p;
 		*warning = t("warn.merge");
@@ -482,16 +565,16 @@ bool App::book_job(int id, std::string *command, std::wstring *warning)
 		                                 t(ex ? "menu.learn.export" : "menu.learn.extract"));
 		if (f.empty()) return false;
 		// (the file confirmed to be replaced stays until the job has ended well: the engine writes a new one)
-		auto p = engine_path_or_say(f, FileUse::Replace, 0);
+		auto p = engine_path_or_say(f, FileUse::Replace, 0, files);
 		if (!p) return false;
-		if (ex) moves_after_job_.back().book_text = true;
+		if (ex) (files ? files->moves : moves_after_job_).back().book_text = true;
 		*command = std::string(ex ? "book export " : "book extract ") + *p;
 		return true;
 	}
 	case cmd::LearnImport: {
 		const std::wstring f = pick_open(texts.c_str(), t("menu.learn.import"));
 		if (f.empty()) return false;
-		auto p = engine_path_or_say(f, FileUse::Read, 0);
+		auto p = engine_path_or_say(f, FileUse::Read, 0, files);
 		if (!p) return false;
 		*command = "book import " + *p;
 		*warning = t("warn.import") + L"\n" + t("warn.book_replaced");
@@ -514,7 +597,7 @@ bool App::book_job(int id, std::string *command, std::wstring *warning)
 			*command = "book save";
 			return true;
 		}
-		auto p = engine_path_or_say(f, FileUse::Write, 0);
+		auto p = engine_path_or_say(f, FileUse::Write, 0, files);
 		if (!p) return false;
 		*command = "book save " + *p;
 		return true;

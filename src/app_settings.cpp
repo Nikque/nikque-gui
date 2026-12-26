@@ -329,11 +329,12 @@ void App::export_deviate()
 bool App::start_deviate_export(const std::string &base, int x, int y, const std::string &which, const std::wstring &file)
 {
 	if (!eng_[0].alive || learning_ || !eng_[0].exports) return false;  // (an engine without it would expand the book)
-	auto p = engine_path_or_say(file, FileUse::Write, 0);  // (a name the engine cannot open goes through the temporary folder)
+	JobFiles files;
+	auto p = engine_path_or_say(file, FileUse::Write, 0, &files);  // (a name the engine cannot open goes through the temporary folder)
 	if (!p) return false;
 	devexp_file_ = file;
 	start_learning_at("book " + base + " " + std::to_string(x) + " " + std::to_string(y) + " export " + *p + " " + which,
-	                  game_.start(), moves_to_cursor(), true);
+	                  game_.start(), moves_to_cursor(), true, &files);
 	return true;
 }
 
