@@ -1,8 +1,8 @@
 # nikque GUI
 
-Windows 版 0.4.15 は、Edax v4.5.5-nikque.37 と Heath（旧名 newedax）v4.5.5-heath.25 を同梱しています。
+Windows 版 0.42 は、Edax v4.5.5-nikque.38 と Heath（旧名 newedax）v4.5.5-heath.26 を同梱しています。
 
-The Windows 0.4.15 distribution bundles Edax v4.5.5-nikque.37 and Heath v4.5.5-heath.25 (formerly newedax).
+The Windows 0.42 distribution bundles Edax v4.5.5-nikque.38 and Heath v4.5.5-heath.26 (formerly newedax).
 
 [日本語](#日本語) · [English](#english)
 

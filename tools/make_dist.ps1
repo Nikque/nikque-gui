@@ -5,15 +5,15 @@ param(
 	[Parameter(Mandatory)] [string]$NewedaxZip,   # edax-4.5.5-newedax.<n>-64.zip
 	# what the releases say (gh release view <tag> --json assets: the digest and the size; git ls-remote: the commit of the
 	# tag; the sizes of bin\data\eval.dat and, for Heath, of the four files next to it in the ZIP)
-	[string]$NikqueName = "v4.5.5-nikque.37",
-	[string]$NikqueSha = "9c6b296459585a687acc2c4211dce15313d339bc2bc4742e9e6612b9f3e4bbc5",
-	[long]$NikqueSize = 17679583,
-	[string]$NikqueCommit = "214ca0d699da03136778f3b3942d5bc53a9b20d3",
+	[string]$NikqueName = "v4.5.5-nikque.38",
+	[string]$NikqueSha = "TODO_NIKQUE38_SHA",
+	[long]$NikqueSize = "TODO_NIKQUE38_SIZE",
+	[string]$NikqueCommit = "TODO_NIKQUE38_COMMIT",
 	[long]$NikqueEvalSize = 13952436,
-	[string]$NewedaxName = "v4.5.5-heath.25",
-	[string]$NewedaxSha = "3bca438739e26973c9e9ccf539af915c5aa4a572f35c93dfdf9a5516f336ee0a",
-	[long]$NewedaxSize = 111385788,
-	[string]$NewedaxCommit = "a42a52313433d15e55ecb480e6c7e3cb17fc89b5",
+	[string]$NewedaxName = "v4.5.5-heath.26",
+	[string]$NewedaxSha = "TODO_HEATH26_SHA",
+	[long]$NewedaxSize = "TODO_HEATH26_SIZE",
+	[string]$NewedaxCommit = "TODO_HEATH26_COMMIT",
 	[long]$NewedaxEvalSize = 107612578,
 	[long]$NewedaxTiltSize = 688572,
 	[long]$NewedaxNnSize = 56698316,
@@ -46,9 +46,10 @@ if ($cache -notmatch "(?m)^NG_MEASURE:BOOL=OFF") { throw "build\ is not the defa
 $gui = Join-Path $root "build\Release\nikque-gui.exe"
 if (-not (Test-Path $gui)) { throw "build\Release\nikque-gui.exe is not built" }
 if ((Get-Item $gui).VersionInfo.ProductVersion -ne $ver) { throw "nikque-gui.exe is not $ver (build it again)" }
-# the version of the manifest is the one of the product (res\app.rc), with .0
+# the version of the manifest is the one of the product (res\app.rc), with four numbers (0.42: 0.42.0.0)
 $man = Get-Content -Raw (Join-Path $root "res\app.manifest")
-if ($man -notmatch ('name="Nikque\.nikque-gui" version="' + [regex]::Escape("$ver.0") + '"')) { throw "res\app.manifest is not version $ver.0" }
+$ver4 = (@($ver.Split(".")) + "0", "0", "0")[0..3] -join "."
+if ($man -notmatch ('name="Nikque\.nikque-gui" version="' + [regex]::Escape($ver4) + '"')) { throw "res\app.manifest is not version $ver4" }
 # the files of the GUI as committed (no changes not committed), and the program built after its last commit
 $dirty = & git --no-optional-locks -C $root status --porcelain --untracked-files=no
 if ($LASTEXITCODE -ne 0) { throw "git status failed in $root" }
@@ -88,7 +89,7 @@ New-Item -ItemType Directory $Eng | Out-Null
 foreach ($k in $Engines.Keys) {
 	$en = $Engines[$k]
 	$z = Get-Item $en.Zip
-	# the ZIP is of the version named (edax-4.5.5-heath.25-64.zip for v4.5.5-heath.25): the values below are of that release
+	# the ZIP is of the version named (edax-4.5.5-heath.26-64.zip for v4.5.5-heath.26): the values below are of that release
 	$ver = $en.Tag -replace '^v', ''
 	if ($z.Name -notmatch ('^edax-' + [regex]::Escape($ver) + '(?:-\d+)?\.zip$')) { throw "$($z.Name) is not the ZIP of $($en.Tag) (give -${k}Name and the values of its release)" }
 	$h = (Get-FileHash -Algorithm SHA256 $z.FullName).Hash.ToLower()

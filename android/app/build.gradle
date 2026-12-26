@@ -10,10 +10,10 @@ plugins {
 }
 
 def cmakeLists = new File(rootDir, '../CMakeLists.txt').getText('UTF-8')
-def versionMatch = (cmakeLists =~ /project\(nikque_gui VERSION ([0-9]+)\.([0-9]+)\.([0-9]+)/)
+def versionMatch = (cmakeLists =~ /project\(nikque_gui VERSION ([0-9]+)\.([0-9]+)(?:\.([0-9]+))?/)  // (0.42: two numbers)
 if (!versionMatch.find()) throw new GradleException('no version in CMakeLists.txt')
-def ngVersion = "${versionMatch.group(1)}.${versionMatch.group(2)}.${versionMatch.group(3)}"
-def ngCode = versionMatch.group(1).toInteger() * 10000 + versionMatch.group(2).toInteger() * 100 + versionMatch.group(3).toInteger()
+def ngVersion = "${versionMatch.group(1)}.${versionMatch.group(2)}" + (versionMatch.group(3) ? ".${versionMatch.group(3)}" : '')
+def ngCode = versionMatch.group(1).toInteger() * 10000 + versionMatch.group(2).toInteger() * 100 + (versionMatch.group(3) ?: '0').toInteger()
 def keystore = System.getenv('NG_KEYSTORE')
 
 android {
