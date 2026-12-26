@@ -253,15 +253,31 @@ bool parse_list_line(std::string_view line, Position *start, std::vector<std::ui
 	return true;
 }
 
+// the line of a game, after what `out` has
+static void add_list_line(std::string &out, const Position &start, std::span<const std::uint8_t> moves)
+{
+	if (!(start == Position{})) {
+		out += start.to_board_string();
+		out += ';';
+	}
+	const size_t at = out.size();
+	out.resize(at + moves.size() * 2);
+	char *p = out.data() + at;
+	for (const auto m : moves) {
+		if (m < 64) {  // (as square_name)
+			*p++ = static_cast<char>('a' + (m & 7));
+			*p++ = static_cast<char>('1' + (m >> 3));
+		} else {
+			const std::string s = square_name(m);
+			p = std::copy(s.begin(), s.end(), p);
+		}
+	}
+}
+
 std::string list_line(const Position &start, std::span<const std::uint8_t> moves)
 {
 	std::string s;
-	s.reserve(moves.size() * 2 + 2);
-	if (!(start == Position{})) {
-		s = start.to_board_string();
-		s += ';';
-	}
-	for (const auto m : moves) s += square_name(m);
+	add_list_line(s, start, moves);
 	return s;
 }
 
@@ -410,9 +426,10 @@ namespace {
 bool write_list_to(FILE *f, const GameList &list)
 {
 	std::string out;
+	out.reserve((1u << 20) + (1u << 12));
 	bool ok = true;
 	for (size_t i = 0; i < list.size() && ok; ++i) {
-		out += list_line(list.start(i), list.moves(i));
+		add_list_line(out, list.start(i), list.moves(i));
 		out += "\r\n";
 		if (out.size() > (1u << 20)) {
 			ok = fwrite(out.data(), 1, out.size(), f) == out.size();
