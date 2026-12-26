@@ -19,6 +19,35 @@ Position after_move(const Position &p, int sq)
 	return q;
 }
 
+// The open nodes seen (every node above them is open too), each with its position, as f(path, position); f says false to
+// stop. In the order of the set a node comes right before the nodes under it, so the nodes above one are the last ones
+// seen of fewer moves.
+template <class F>
+void each_node_seen(const Position &root, const std::set<std::vector<int>> &open, F f)
+{
+	struct Above {
+		const std::vector<int> *path;
+		Position pos;
+		bool cut;  // a move that cannot be played was on the way: the position is the one before it
+	};
+	std::vector<Above> above;  // by the number of moves
+	for (const std::vector<int> &path : open) {
+		const size_t n = path.size();
+		Above a{&path, root, false};
+		if (n > 0) {
+			if (above.size() < n || !std::equal(path.begin(), path.end() - 1, above[n - 1].path->begin())) continue;
+			a.pos = above[n - 1].pos;
+			a.cut = above[n - 1].cut || !a.pos.can_play(path[n - 1]);
+			if (!a.cut) a.pos = after_move(a.pos, path[n - 1]);
+			above.resize(n);
+		} else {
+			above.clear();
+		}
+		above.push_back(a);
+		if (!f(path, a.pos)) return;
+	}
+}
+
 }  // namespace
 
 // The root stays while the position shown is the root or comes after it in the same game; else the position shown
@@ -76,12 +105,13 @@ std::optional<Position> App::tree_next_wanted(bool values)
 	// nodes are open than the cache holds, the oldest answers would go and be asked again, round and round
 	// (the nodes seen only: one left open under a closed node is not drawn and not asked, and would raise the limit,
 	// which is never lowered, with each node closed so)
-	size_t seen = 0;
-	for (const auto &path : tree_open_) seen += tree_visible(path);
-	cache_.keep_at_least(seen + static_cast<size_t>(game_.size()) + 256);
-	for (const auto &path : tree_open_) {
-		if (!tree_visible(path)) continue;
-		const Position p = tree_position(path);
+	std::vector<Position> seen;
+	each_node_seen(tree_base_.now(), tree_open_, [&](const std::vector<int> &, const Position &p) {
+		seen.push_back(p);
+		return true;
+	});
+	cache_.keep_at_least(seen.size() + static_cast<size_t>(game_.size()) + 256);
+	for (const Position &p : seen) {
 		if (p.game_over()) continue;
 		PosInfo &info = cache_.get(p);
 		info.set_book_params(params);
@@ -94,14 +124,14 @@ std::optional<Position> App::tree_next_wanted(bool values)
 bool App::tree_waiting() const
 {
 	if (!use_book_ || !eng_[0].alive || learning_) return false;
-	for (const auto &path : tree_open_) {
-		if (!tree_visible(path)) continue;
-		const Position p = tree_position(path);
-		if (p.game_over()) continue;
+	bool waiting = false;
+	each_node_seen(tree_base_.now(), tree_open_, [&](const std::vector<int> &, const Position &p) {
+		if (p.game_over()) return true;
 		const PosInfo *info = cache_.peek(p);
-		if (!info || (!info->book_done && !info->book_failed)) return true;
-	}
-	return false;
+		waiting = !info || (!info->book_done && !info->book_failed);
+		return !waiting;
+	});
+	return waiting;
 }
 
 void App::tree_click(const TreeRow &row, bool on_arrow)
