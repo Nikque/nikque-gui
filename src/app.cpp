@@ -202,7 +202,9 @@ void App::load_config()
 	opening_until_ = ini_.get_int("play", "until", 60, 0, 60);
 	clock_minutes_ = ini_.get_int("play", "clock", 0, 0, 600);
 	ponder_ = ini_.get_bool("play", "ponder", false);
-	keep_hash_ = ini_.get_bool("play", "keep_hash", false);
+	// on unless turned off here: up to 0.42 it was off at first and saved so as "keep_hash" when the window closed, which
+	// cannot be told from a choice of the user, so that key is not read any more
+	keep_hash_ = ini_.get_bool("play", "keep_tables", true);
 	end_keep_ = ini_.get_bool("play", "end_keep", true);
 	end_list_ = ini_.get_bool("play", "end_list", false);
 	compare_ = ini_.get_bool("analysis", "compare", false);
@@ -242,7 +244,7 @@ bool App::save_config()
 	ini_.set_int("play", "until", opening_until_);
 	ini_.set_int("play", "clock", clock_minutes_);
 	ini_.set_int("play", "ponder", ponder_);
-	ini_.set_int("play", "keep_hash", keep_hash_);
+	ini_.set_int("play", "keep_tables", keep_hash_);
 	ini_.set_int("play", "end_keep", end_keep_);
 	ini_.set_int("play", "end_list", end_list_);
 	ini_.set_int("list", "start_ply", list_start_ply_);
