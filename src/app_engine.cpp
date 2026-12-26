@@ -377,6 +377,7 @@ void App::close_main_engine(std::function<void()> then)
 	if (learning_) finish_moves(0, false, job);  // (closed in the middle of a job)
 	learning_ = false;
 	if (!save) {
+		cleanup_read_temps(0);  // (engine has already closed: read-only copies can be removed now)
 		s.book_changed = false;
 		if (then) then();
 		return;
@@ -421,6 +422,7 @@ void App::end_save(bool cut)
 	if (!cut) on_engine(engine_tag(0, s.generation), false);
 	const std::optional<int> code = cut ? std::nullopt : s.proc.exit_code();
 	s.proc.close(0);  // (it has ended, else it is ended now)
+	cleanup_read_temps(0);
 	s.book_changed = false;
 	book_saving_ = false;
 	// saved: said so ("@save ok=1"), or else no ERROR line and the usual end (Edax says nothing of a save that went well)
@@ -491,6 +493,7 @@ void App::stop_engines(std::function<void()> then)
 	hint_busy_ = hint_accept_ = hint_background_ = false;
 	const int tool_job = std::exchange(tool_end_id_, 0);
 	if (tool_busy_) finish_moves(2, false, tool_job);
+	cleanup_read_temps(2);
 	tool_busy_ = false;
 	com_thinking_ = com_pondering_ = com_waiting_book_ = com_accept_ = false;
 	com_book_move_ = kNoMove;
@@ -1201,6 +1204,7 @@ void App::on_engine(WPARAM tag, LPARAM event)
 			forget_main_requests();
 			const int job = std::exchange(learn_end_id_, 0);
 			if (learning_) finish_moves(0, false, job);  // (ended in the middle of a job: what it wrote is not put in place)
+			cleanup_read_temps(0);
 			learning_ = false;
 			queue_running_ = false;
 		} else {
@@ -1385,6 +1389,7 @@ void App::watch_engines()
 			s.board.reset();
 			if (role == 0) {
 				forget_main_requests();
+				cleanup_read_temps(0);
 			} else {
 				hint_busy_ = hint_accept_ = hint_background_ = false;
 			}

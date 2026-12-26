@@ -465,8 +465,9 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		return bad("script.bad_word");
 	}
 	// the command for the engine in its code page; file names in "..." (also with spaces) are given to it as it can
-	// open them: a file there is read (rewritten by base correct and complete, and added to as the second file of base
-	// convert, append and unique; written whole by book save and export), a file not there is written
+	// open them: a file there is read (rewritten by base correct, base complete and edaxify, and added to as the second file of base
+	// convert, append and unique; written anew as the output of base problem and tofen and by book save; replaced only
+	// when complete by book export), a file not there is written
 	auto for_engine = [&](const std::string &cmd, int role, std::string *out, JobFiles *files) -> const char * {
 		const size_t p0 = cmd.find_first_not_of(" \t");
 		const size_t e0 = p0 == std::string::npos ? cmd.size() : std::min(cmd.find_first_of(" \t", p0), cmd.size());
@@ -474,9 +475,11 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		const size_t e1 = p1 == std::string::npos ? cmd.size() : std::min(cmd.find_first_of(" \t", p1), cmd.size());
 		const std::string w0 = p0 == std::string::npos ? std::string() : lower(cmd.substr(p0, e0 - p0));
 		const std::string w1 = p1 == std::string::npos ? std::string() : lower(cmd.substr(p1, e1 - p1));
-		const bool rewrites = w0 == "base" && (w1 == "correct" || w1 == "complete");
-		const bool two_out = w0 == "base" && (w1 == "convert" || w1 == "append" || w1 == "unique");
-		const bool writes = (w0 == "book" || w0 == "b") && (w1 == "save" || w1 == "export");
+		const bool rewrites = (w0 == "base" && (w1 == "correct" || w1 == "complete")) || w0 == "edaxify";
+		const bool adds_out = w0 == "base" && (w1 == "convert" || w1 == "append" || w1 == "unique");
+		const bool writes_out = w0 == "base" && (w1 == "problem" || w1 == "tofen");
+		const bool book_save = (w0 == "book" || w0 == "b") && w1 == "save";
+		const bool book_export = (w0 == "book" || w0 == "b") && w1 == "export";
 		std::string r;
 		size_t i = 0;
 		for (size_t a; (a = cmd.find('"', i)) != std::string::npos;) {
@@ -486,11 +489,15 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 			if (!text) return "err.command_letters";
 			const std::wstring f = path(cmd.substr(a + 1, b - a - 1));
 			const bool there = path_exists(f);
-			const bool second_out =
-				two_out && a > e1 && std::string_view(cmd).substr(e1, a - e1).find_first_not_of(" \t") != std::string_view::npos;
-			const FileUse use = !there || writes ? FileUse::Write : rewrites || second_out ? FileUse::Rewrite : FileUse::Read;
+			const bool after_first =
+				a > e1 && std::string_view(cmd).substr(e1, a - e1).find_first_not_of(" \t") != std::string_view::npos;
+			const FileUse use = book_export                                          ? FileUse::Replace
+			                    : !there || book_save || (writes_out && after_first) ? FileUse::Write
+			                    : rewrites || (adds_out && after_first)              ? FileUse::Rewrite
+			                                                                         : FileUse::Read;
 			const auto p = engine_path_or_say(f, use, role, files);
 			if (!p) return "script.bad_file";
+			if (use == FileUse::Replace && book_export) (files ? files->moves : moves_after_job_).back().book_text = true;
 			r += *text + *p;
 			i = b + 1;
 		}

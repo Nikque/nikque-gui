@@ -304,6 +304,7 @@ void App::stop_learning()
 		return;
 	// a book command takes no input to stop: the engine itself is ended, then started again
 	const int job = std::exchange(learn_end_id_, 0);
+	const int load_job = std::exchange(load_wait_.end_id, 0);
 	eng_[0].proc.close(0);
 	eng_[0].alive = false;
 	learning_ = false;
@@ -312,7 +313,8 @@ void App::stop_learning()
 	forget_main_requests();
 	cache_.clear_book();
 	log(lang::t("learn.stopped"));
-	finish_moves(0, false, job);  // (stopped: the files it would replace stay as they are)
+	if (job) finish_moves(0, false, job);  // (stopped: the files it would replace stay as they are)
+	if (load_job) finish_moves(0, false, load_job);
 	start_engines();
 	update_menu();
 	position_changed();
@@ -356,7 +358,8 @@ void App::continue_learning()
 	if (message(lang::f("learn.ask_continue", {saved.path, local_time(saved.time), widen(kept)}), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
 		return;
 	if (learning_ || load_wait_.end_id || !eng_[0].alive) return;
-	const auto path = engine_path_or_say(saved.path, FileUse::Read, 0);  // the engine reads the name up to a space
+	JobFiles files;
+	const auto path = engine_path_or_say(saved.path, FileUse::Read, 0, &files);  // the engine reads the name up to a space
 	if (!path) return;
 	// the learning goes on only when the file is loaded: else it would go on with the book as it was. A marker after
 	// the command ends the wait (the engine reads no other command while it loads), also with an engine that does
@@ -364,6 +367,7 @@ void App::continue_learning()
 	send(0, stop_main_analyses());
 	load_wait_ = LoadWait{};
 	load_wait_.end_id = new_id();
+	commit_job_files(0, load_wait_.end_id, files);
 	load_wait_.file = saved.path;
 	load_wait_.command = *last;
 	load_wait_.started = started_text;
@@ -377,6 +381,7 @@ void App::load_answered(bool ended)
 {
 	const LoadWait w = std::move(load_wait_);
 	load_wait_ = LoadWait{};
+	if (w.end_id) finish_moves(0, !ended, w.end_id);
 	update_menu();
 	// loaded: said so ("@load ok=1"), or an engine that does not say it, without an ERROR line
 	std::wstring why;

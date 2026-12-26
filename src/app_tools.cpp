@@ -103,7 +103,10 @@ void App::JobFiles::cancel()
 		if (!m.also_from.empty()) delete_file(m.also_from);
 		remove_empty_dir(m.temp_dir);
 	}
-	for (const std::wstring &f : temp_files) delete_file(f);
+	for (const TempRead &r : reads) {
+		for (const std::wstring &f : r.files) delete_file(f);
+		remove_empty_dir(r.temp_dir);
+	}
 	release();
 }
 
@@ -113,6 +116,11 @@ void App::commit_job_files(int role, int job, JobFiles &files)
 		m.role = role;
 		m.job = job;
 		moves_after_job_.push_back(std::move(m));
+	}
+	for (TempRead &r : files.reads) {
+		r.role = role;
+		r.job = job;
+		reads_after_job_.push_back(std::move(r));
 	}
 	files.release();
 }
@@ -124,17 +132,17 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 	// was given, so a file given whole in its short form would stay under its short name)
 	if (auto p = engine_path(path, use == FileUse::Read)) return p;
 	// a drive without short names: the file goes through the temporary folder (the extension is kept: it
-	// tells the engine the form of the file). A WThor file rewritten/written goes in a folder of its own with
-	// WTHOR.JOU, as with FileUse::Replace.
+	// tells the engine the form of the file). A WThor file goes in a folder of its own with its companion files
+	// (WTHOR.JOU, and WTHOR.TRN when reading).
 	const size_t slash = path.find_last_of(L"\\/"), dot = path.find_last_of(L'.');
 	const std::wstring ext = dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash) ? path.substr(dot) : L"";
-	const bool wthor = use != FileUse::Read && is_wthor_ext(ext);
+	const bool wthor = is_wthor_ext(ext);
 	std::wstring dir, tmp;
 	bool made_dir = false;
 	std::optional<std::string> tp;
 	if (wthor) {
 		dir = path_join(temp_dir_, L"f" + std::to_wstring(++temp_files_));
-		tmp = path_join(dir, L"out" + ext);
+		tmp = path_join(dir, (use == FileUse::Read ? L"in" : L"out") + ext);
 		made_dir = make_dir(dir);
 		if (made_dir || dir_exists(dir)) tp = engine_path(tmp, false);
 	} else {
@@ -145,6 +153,32 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 		if (made_dir) remove_empty_dir(dir);
 		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
 		return std::nullopt;
+	}
+	if (use == FileUse::Read) {
+		TempRead tr;
+		tr.temp_dir = dir;
+		tr.role = role;
+		auto fail_read = [&] {
+			for (const std::wstring &f : tr.files) delete_file(f);
+			if (made_dir) remove_empty_dir(dir);
+			message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
+			return std::nullopt;
+		};
+		if (wthor) {
+			const std::wstring src_dir = slash == std::wstring::npos ? std::wstring() : path.substr(0, slash);
+			for (const wchar_t *name : {L"WTHOR.JOU", L"WTHOR.TRN"}) {
+				const std::wstring src = path_join(src_dir, name);
+				if (!file_exists(src)) continue;
+				const std::wstring dst = path_join(dir, name);
+				if (!copy_file(src, dst)) return fail_read();
+				tr.files.push_back(dst);
+			}
+		}
+		if (!copy_file(path, tmp)) return fail_read();
+		tr.files.push_back(tmp);
+		log(lang::f("log.file_via_temp", {path}));
+		(staged ? staged->reads : reads_after_job_).push_back(std::move(tr));
+		return tp;
 	}
 	PendingMove m{tmp, path, role};
 	m.temp_dir = dir;
@@ -162,8 +196,7 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 		}
 		log(lang::f("log.file_via_temp", {path}));
 	}
-	if (use != FileUse::Read) (staged ? staged->moves : moves_after_job_).push_back(std::move(m));  // written there, then moved
-	else if (staged) staged->temp_files.push_back(tmp);
+	(staged ? staged->moves : moves_after_job_).push_back(std::move(m));  // written there, then moved
 	return tp;
 }
 
@@ -267,6 +300,28 @@ void App::finish_moves(int role, bool ended_well, int job)
 		}
 		remove_empty_dir(it->temp_dir);
 		it = moves_after_job_.erase(it);
+	}
+	for (auto it = reads_after_job_.begin(); it != reads_after_job_.end();) {
+		if (it->role != role || it->job != job) {
+			++it;
+			continue;
+		}
+		for (const std::wstring &f : it->files) delete_file(f);
+		remove_empty_dir(it->temp_dir);
+		it = reads_after_job_.erase(it);
+	}
+}
+
+void App::cleanup_read_temps(int role)
+{
+	for (auto it = reads_after_job_.begin(); it != reads_after_job_.end();) {
+		if (it->role != role) {
+			++it;
+			continue;
+		}
+		for (const std::wstring &f : it->files) delete_file(f);
+		remove_empty_dir(it->temp_dir);
+		it = reads_after_job_.erase(it);
 	}
 }
 

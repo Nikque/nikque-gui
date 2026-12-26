@@ -904,6 +904,7 @@ public:
 	std::optional<std::string> replace_path_or_say(const std::wstring &path, int role, JobFiles *staged = nullptr);
 	// `ended_well`: the job ended by its end (not stopped, the engine not lost); `job`: 0 for unbound tests, else end_id
 	void finish_moves(int role, bool ended_well = true, int job = 0);
+	void cleanup_read_temps(int role);  // removes remaining read-only copies for `role` after its engine has ended
 	void commit_job_files(int role, int job, JobFiles &files);
 	void job_error(int role);  // the job said an error: the files it replaces stay as they are
 	struct PendingMove {
@@ -916,11 +917,17 @@ public:
 		std::wstring temp_dir;  // folder in temp_dir_ made for this file
 		int job = 0;  // 0: unbound (direct tests), else tool_end_id_ / learn_end_id_ of the job that owns it
 	};
+	struct TempRead {
+		std::vector<std::wstring> files;  // temporary copies (the file itself, and WTHOR.JOU / WTHOR.TRN for .wtb)
+		std::wstring temp_dir;            // folder in temp_dir_ made for this file (empty when none)
+		int role = 0;
+		int job = 0;  // 0: unbound (direct tests), else tool_end_id_ / learn_end_id_ / load_wait_.end_id
+	};
 	// files prepared in the temporary folder before a job starts: bound to the job when it starts (commit_job_files),
 	// else cancelled (only its own) when the preparation ends without starting the job
 	struct JobFiles {
 		std::vector<PendingMove> moves;
-		std::vector<std::wstring> temp_files;  // read-only copies deleted on cancel
+		std::vector<TempRead> reads;  // read-only copies: deleted on cancel or after the job ends
 		JobFiles() = default;
 		JobFiles(const JobFiles &) = delete;
 		JobFiles &operator=(const JobFiles &) = delete;
@@ -930,7 +937,7 @@ public:
 			if (this != &other) {
 				cancel();
 				moves = std::move(other.moves);
-				temp_files = std::move(other.temp_files);
+				reads = std::move(other.reads);
 			}
 			return *this;
 		}
@@ -939,10 +946,11 @@ public:
 		void release()
 		{
 			moves.clear();
-			temp_files.clear();
+			reads.clear();
 		}
 	};
 	std::vector<PendingMove> moves_after_job_;
+	std::vector<TempRead> reads_after_job_;
 	int temp_files_ = 0;
 	void open_log();
 	bool save_log(const std::wstring &path) const;
