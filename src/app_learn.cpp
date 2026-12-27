@@ -187,6 +187,14 @@ void App::start_learning_at(const std::string &command, const Position &start, c
 	eng_[0].board.reset();
 	out += command + "\n";
 	learn_end_id_ = new_id();
+	// Record any read-only temporary copies used by this command before commit_job_files moves them, so that
+	// continue_learning can recreate fresh copies from their original paths after a stop or restart.
+	std::vector<std::pair<std::string, std::string>> read_sources;
+	if (!learn_keeps_book_ && files) {
+		for (const TempRead &r : files->reads)
+			if (!r.source.empty() && !r.engine_name.empty())
+				read_sources.emplace_back(narrow(engine_text(r.engine_name)), narrow(r.source));
+	}
 	if (files) commit_job_files(0, learn_end_id_, *files);
 	out += "echo M" + std::to_string(learn_end_id_) + "\n";  // answered when the command has ended
 	learning_ = true;
@@ -205,6 +213,18 @@ void App::start_learning_at(const std::string &command, const Position &start, c
 		for (auto &ch : one_line)
 			if (ch == '\n') ch = '|';
 		ini_.set("learn", "last_command", one_line);
+		const int prev_reads = ini_.get_int("learn", "last_read_count", 0, 0, 64);
+		if (!read_sources.empty() || prev_reads > 0) {
+			ini_.set_int("learn", "last_read_count", static_cast<int>(read_sources.size()));
+			for (size_t i = 0; i < read_sources.size(); ++i) {
+				ini_.set("learn", "last_read_temp" + std::to_string(i), read_sources[i].first);
+				ini_.set("learn", "last_read_path" + std::to_string(i), read_sources[i].second);
+			}
+			for (int i = static_cast<int>(read_sources.size()); i < prev_reads; ++i) {
+				ini_.set("learn", "last_read_temp" + std::to_string(i), "");
+				ini_.set("learn", "last_read_path" + std::to_string(i), "");
+			}
+		}
 		ini_.set("learn", "last_start", start.to_board_string());
 		ini_.set("learn", "last_moves", moves);
 		// the book it learns (its files saved on the way are next to it) and when it started (they are not older)
@@ -219,7 +239,7 @@ void App::start_learning_at(const std::string &command, const Position &start, c
 
 void App::learning_line(const std::string &line)
 {
-	if (line.starts_with("ERROR")) job_error(0);  // (the files the job replaces stay as they are; the line goes on below)
+	if (line.starts_with("ERROR") || line.starts_with("FATAL ERROR")) job_error(0);  // (the files the job replaces stay as they are; the line goes on below)
 	// the result of book deviate ... export: "Book deviate2 2 4 export ends...finished: 7 lines written (lines.txt)"
 	if (line.starts_with("Book deviate") && line.find(" export ") != std::string::npos && line.find("finished:") != std::string::npos) {
 		long long n = 0;
@@ -271,7 +291,7 @@ void App::learning_ended()
 	const int job = std::exchange(learn_end_id_, 0);
 	learning_ = false;
 	log(lang::f(learn_keeps_book_ ? "devexp.ended" : "learn.ended", {engine_text(learn_cmd_), std::to_wstring(s / 60), std::to_wstring(s % 60)}));
-	finish_moves(0, true, job);
+	if (!finish_moves(0, true, job)) stop_waiting_script(ScriptWait::Learn);
 	learn_progress_.clear();
 	if (!learn_keeps_book_) {  // the book has changed: its analyses again
 		cache_.clear_book();
@@ -313,7 +333,7 @@ void App::stop_learning()
 	forget_main_requests();
 	cache_.clear_book();
 	log(lang::t("learn.stopped"));
-	if (job) finish_moves(0, false, job);  // (stopped: the files it would replace stay as they are)
+	if (job && !finish_moves(0, false, job)) stop_waiting_script(ScriptWait::Learn);  // (stopped: the files it would replace stay as they are)
 	if (load_job) finish_moves(0, false, load_job);
 	start_engines();
 	update_menu();
@@ -350,14 +370,79 @@ void App::continue_learning()
 	std::string kept = ini_.get("learn", "last_command");
 	for (auto &ch : kept)
 		if (ch == '|') ch = '\n';
-	const auto last = engine_command(kept);
-	if (!last) {
-		message(lang::t("err.command_letters"), MB_ICONWARNING);
+	// If the saved command used temporary read copies, show their original paths when confirming and recreate fresh
+	// copies after confirmation (the old copies were deleted when the earlier run stopped or closed).
+	struct SavedRead {
+		std::string temp_utf8;
+		std::wstring source;
+	};
+	std::vector<SavedRead> saved_reads;
+	const int read_count = ini_.get_int("learn", "last_read_count", 0, 0, 64);
+	for (int i = 0; i < read_count; ++i) {
+		const std::string t = ini_.get("learn", "last_read_temp" + std::to_string(i));
+		const std::string p = ini_.get("learn", "last_read_path" + std::to_string(i));
+		if (!t.empty() && !p.empty() && kept.find(t) != std::string::npos) saved_reads.push_back({t, widen(p)});
+	}
+	std::string shown = kept;
+	for (const SavedRead &sr : saved_reads) {
+		const std::string src_utf8 = narrow(sr.source);
+		for (size_t pos = 0; (pos = shown.find(sr.temp_utf8, pos)) != std::string::npos;) {
+			shown.replace(pos, sr.temp_utf8.size(), src_utf8);
+			pos += src_utf8.size();
+		}
+	}
+	// Validate the non-placeholder parts in the engine's code page before asking.
+	auto build_command = [&](JobFiles *resume_files) -> std::optional<std::string> {
+		if (saved_reads.empty()) return engine_command(kept);
+		std::string out;
+		size_t pos = 0;
+		std::vector<std::optional<std::string>> mapped(saved_reads.size());
+		while (pos < kept.size()) {
+			size_t best_pos = std::string::npos, best_idx = 0;
+			for (size_t i = 0; i < saved_reads.size(); ++i) {
+				const size_t at = kept.find(saved_reads[i].temp_utf8, pos);
+				if (at != std::string::npos && at < best_pos) {
+					best_pos = at;
+					best_idx = i;
+				}
+			}
+			const auto piece = engine_command(std::string_view(kept).substr(pos, best_pos == std::string::npos ? kept.size() - pos : best_pos - pos));
+			if (!piece) {
+				if (!resume_files) message(lang::t("err.command_letters"), MB_ICONWARNING);
+				return std::nullopt;
+			}
+			out += *piece;
+			if (best_pos == std::string::npos) break;
+			if (resume_files) {
+				if (!mapped[best_idx]) {
+					const std::wstring &src = saved_reads[best_idx].source;
+					if (!file_exists(src)) {
+						message(lang::f("err.engine_path", {src}), MB_ICONWARNING);
+						return std::nullopt;
+					}
+					mapped[best_idx] = engine_path_or_say(src, FileUse::Read, 0, resume_files);
+					if (!mapped[best_idx]) return std::nullopt;
+				}
+				out += *mapped[best_idx];
+			}
+			pos = best_pos + saved_reads[best_idx].temp_utf8.size();
+		}
+		return out;
+	};
+	if (saved_reads.empty()) {
+		if (!engine_command(kept)) {
+			message(lang::t("err.command_letters"), MB_ICONWARNING);
+			return;
+		}
+	} else if (!build_command(nullptr)) {
 		return;
 	}
-	if (message(lang::f("learn.ask_continue", {saved.path, local_time(saved.time), widen(kept)}), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+	if (message(lang::f("learn.ask_continue", {saved.path, local_time(saved.time), widen(shown)}), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
 		return;
 	if (learning_ || load_wait_.end_id || !eng_[0].alive) return;
+	JobFiles resume_files;
+	const auto last = build_command(&resume_files);
+	if (!last) return;
 	JobFiles files;
 	const auto path = engine_path_or_say(saved.path, FileUse::Read, 0, &files);  // the engine reads the name up to a space
 	if (!path) return;
@@ -371,6 +456,7 @@ void App::continue_learning()
 	load_wait_.file = saved.path;
 	load_wait_.command = *last;
 	load_wait_.started = started_text;
+	load_wait_.resume_files = std::move(resume_files);
 	send(0, "book load " + *path + "\necho M" + std::to_string(load_wait_.end_id) + "\n");
 	cache_.clear_book();
 	log(lang::f("learn.loading", {saved.path}));
@@ -379,7 +465,7 @@ void App::continue_learning()
 
 void App::load_answered(bool ended)
 {
-	const LoadWait w = std::move(load_wait_);
+	LoadWait w = std::move(load_wait_);
 	load_wait_ = LoadWait{};
 	if (w.end_id) finish_moves(0, !ended, w.end_id);
 	update_menu();
@@ -410,7 +496,7 @@ void App::load_answered(bool ended)
 		game_.go_to(game_.size());
 		orient_ = 0;  // the game as it was learned from
 	}
-	start_learning(w.command);
+	start_learning(w.command, &w.resume_files);
 	// (the same learning: its start stays, so that a stop before its next file saved on the way can go on again)
 	if (!w.started.empty()) ini_.set("learn", "last_started", w.started);
 }
@@ -429,7 +515,7 @@ void App::reduce_command()
 
 bool App::reduce_book(int x, int y, bool initial, bool ask)
 {
-	if (learning_) {
+	if (learning_ || load_wait_.end_id) {
 		if (ask) message(lang::t("learn.busy"), MB_ICONINFORMATION);
 		return false;
 	}
@@ -505,7 +591,7 @@ void App::reduce_counted()
 			return;
 		}
 	}
-	if (learning_ || !eng_[0].alive) {  // (started meanwhile, or the engine has gone)
+	if (learning_ || load_wait_.end_id || !eng_[0].alive) {  // (started meanwhile, or the engine has gone)
 		say(lang::f("reduce.not_run", {t(!eng_[0].alive ? "learn.no_engine" : "learn.busy")}));
 		return;
 	}
@@ -534,7 +620,7 @@ void App::queue_missing()
 
 void App::next_in_queue()
 {
-	if (!queue_running_ || learning_) return;
+	if (!queue_running_ || learning_ || load_wait_.end_id) return;
 	if (learn_queue_.empty()) {
 		queue_running_ = false;
 		log(lang::t("queue.done"));

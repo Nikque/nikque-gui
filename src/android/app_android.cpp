@@ -133,7 +133,7 @@ int App::run(HINSTANCE, int)
 {
 	AndroidState &s = android_state();
 	g_timers.clear();
-	prepare();
+	if (!prepare()) return 1;
 	hwnd_ = &g_window;
 	if (!gfx_.init(hwnd_)) return 1;
 	create_record_box();
@@ -170,8 +170,7 @@ int App::run(HINSTANCE, int)
 	}
 
 	// the temporary folder of this run (empty books, files given to the engines)
-	std::error_code ec;
-	std::filesystem::remove_all(narrow(temp_dir_), ec);
+	cleanup_temp_dir();
 	g_timers.clear();
 	hwnd_ = nullptr;
 	return book_save_failed_ ? 1 : 0;

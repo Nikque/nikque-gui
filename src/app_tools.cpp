@@ -83,10 +83,40 @@ bool is_wthor_ext(std::wstring_view ext)
 	return std::towlower(ext[1]) == L'w' && std::towlower(ext[2]) == L't' && std::towlower(ext[3]) == L'b';
 }
 
+std::wstring wthor_players_path(const std::wstring &path, size_t slash)
+{
+	return slash == std::wstring::npos ? std::wstring(L"WTHOR.JOU") : path_join(path.substr(0, slash), L"WTHOR.JOU");
+}
+
+bool same_target_path(const std::wstring &a, const std::wstring &b)
+{
+	if (a.empty() || b.empty()) return false;
+	std::error_code eca, ecb;
+#if defined(_WIN32)
+	const auto ca = std::filesystem::weakly_canonical(std::filesystem::path(a), eca);
+	const auto cb = std::filesystem::weakly_canonical(std::filesystem::path(b), ecb);
+	if (!eca && !ecb) return same_file(ca.wstring(), cb.wstring());
+#else
+	const auto ca = std::filesystem::weakly_canonical(std::filesystem::path(narrow(a)), eca);
+	const auto cb = std::filesystem::weakly_canonical(std::filesystem::path(narrow(b)), ecb);
+	if (!eca && !ecb) return same_file(widen(ca.string()), widen(cb.string()));
+#endif
+	return same_file(a, b);
+}
+
+std::wstring make_unique_temp_dir(const std::wstring &temp_dir, int &counter, const wchar_t *prefix)
+{
+	for (int tries = 0; tries < 1000; ++tries) {
+		const std::wstring dir = path_join(temp_dir, std::wstring(prefix) + std::to_wstring(++counter));
+		if (make_dir(dir)) return dir;
+	}
+	return {};
+}
+
 // Copies the players file of `path`'s folder (WTHOR.JOU) into `dir` when it exists, and records the pair on `m`.
 bool prepare_wthor_players(const std::wstring &path, size_t slash, const std::wstring &dir, App::PendingMove &m)
 {
-	const std::wstring players = path_join(slash == std::wstring::npos ? std::wstring() : path.substr(0, slash), L"WTHOR.JOU");
+	const std::wstring players = wthor_players_path(path, slash);
 	const std::wstring here = path_join(dir, L"WTHOR.JOU");
 	if (file_exists(players) && !copy_file(players, here)) return false;
 	m.also_from = here;
@@ -122,32 +152,74 @@ void App::commit_job_files(int role, int job, JobFiles &files)
 		r.job = job;
 		reads_after_job_.push_back(std::move(r));
 	}
+	for (std::wstring &w : files.writes) active_writes_.push_back({std::move(w), role, job});
 	files.release();
+}
+
+int App::write_conflict_role(const std::vector<std::wstring> &targets) const
+{
+	for (const std::wstring &t : targets) {
+		for (const ActiveWrite &w : active_writes_)
+			if (same_target_path(w.path, t)) return w.role;
+		for (const PendingMove &m : moves_after_job_)
+			if (same_target_path(m.to, t) || (!m.also_to.empty() && same_target_path(m.also_to, t))) return m.role;
+	}
+	return -1;
 }
 
 std::optional<std::string> App::engine_path_or_say(const std::wstring &path, FileUse use, int role, JobFiles *staged)
 {
-	if (use == FileUse::Replace) return replace_path_or_say(path, role, staged);
-	// (a file the engine writes keeps its own name there: the engine writes another file and renames it to the name it
-	// was given, so a file given whole in its short form would stay under its short name)
-	if (auto p = engine_path(path, use == FileUse::Read)) return p;
-	// a drive without short names: the file goes through the temporary folder (the extension is kept: it
-	// tells the engine the form of the file). A WThor file goes in a folder of its own with its companion files
-	// (WTHOR.JOU, and WTHOR.TRN when reading).
 	const size_t slash = path.find_last_of(L"\\/"), dot = path.find_last_of(L'.');
 	const std::wstring ext = dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash) ? path.substr(dot) : L"";
 	const bool wthor = is_wthor_ext(ext);
+	std::vector<std::wstring> write_targets;
+	if (use != FileUse::Read) {
+		write_targets.push_back(path);
+		if (wthor) write_targets.push_back(wthor_players_path(path, slash));
+		if (const int conflict = write_conflict_role(write_targets); conflict >= 0) {
+			message(lang::t(conflict == 0 ? "learn.busy" : "tool.busy"), MB_ICONINFORMATION);
+			return std::nullopt;
+		}
+	}
+	auto record_writes = [&] {
+		for (const std::wstring &t : write_targets) {
+			if (staged) staged->writes.push_back(t);
+			else active_writes_.push_back({t, role, 0});
+		}
+	};
+	if (use == FileUse::Read) {
+		if (auto p = engine_path(path, true)) return p;
+	}
+	if (use == FileUse::Direct) {
+		// (the file keeps its own name there: the engine writes another file and renames it to the name it was given, so
+		// a file given whole in its short form would stay under its short name)
+		if (auto p = engine_path(path, false)) {
+			record_writes();
+			return p;
+		}
+	}
+	// a file read on a drive without short names, and every file written (stopped or failed, the job leaves the file
+	// there as it was): through the temporary folder (the extension is kept: it tells the engine the form of the file).
+	// A WThor file goes in a folder of its own with its companion files (WTHOR.JOU, and WTHOR.TRN when reading).
 	std::wstring dir, tmp;
 	bool made_dir = false;
 	std::optional<std::string> tp;
-	if (wthor) {
-		dir = path_join(temp_dir_, L"f" + std::to_wstring(++temp_files_));
-		tmp = path_join(dir, (use == FileUse::Read ? L"in" : L"out") + ext);
-		made_dir = make_dir(dir);
-		if (made_dir || dir_exists(dir)) tp = engine_path(tmp, false);
+	if (wthor || use == FileUse::Replace) {
+		dir = make_unique_temp_dir(temp_dir_, temp_files_, use == FileUse::Replace ? L"r" : L"f");
+		made_dir = !dir.empty();
+		if (made_dir) {
+			tmp = path_join(dir, (use == FileUse::Read ? L"in" : L"out") + ext);
+			tp = engine_path(tmp, false);
+		}
 	} else {
-		tmp = path_join(temp_dir_, L"f" + std::to_wstring(++temp_files_) + ext);
-		tp = engine_path(tmp, false);
+		for (int tries = 0; tries < 1000; ++tries) {
+			const std::wstring cand = path_join(temp_dir_, L"f" + std::to_wstring(++temp_files_) + ext);
+			if (!path_exists(cand)) {
+				tmp = cand;
+				tp = engine_path(tmp, false);
+				break;
+			}
+		}
 	}
 	if (!tp) {
 		if (made_dir) remove_empty_dir(dir);
@@ -157,6 +229,8 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 	if (use == FileUse::Read) {
 		TempRead tr;
 		tr.temp_dir = dir;
+		tr.source = path;
+		tr.engine_name = *tp;
 		tr.role = role;
 		auto fail_read = [&] {
 			for (const std::wstring &f : tr.files) delete_file(f);
@@ -180,14 +254,26 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 		(staged ? staged->reads : reads_after_job_).push_back(std::move(tr));
 		return tp;
 	}
-	PendingMove m{tmp, path, role};
+	PendingMove m{tmp, path, role, use == FileUse::Replace};
 	m.temp_dir = dir;
+	if (wthor) {
+		// from before the players are read until they are back in their place, for all the windows: the names another
+		// window adds to WTHOR.JOU meanwhile would be lost (the file of the lock goes with it)
+		const std::wstring lock_file = write_targets.back() + L".lock";
+		m.players_lock = std::make_unique<FileLock>();
+		if (!m.players_lock->lock(lock_file, true, true)) {
+			remove_empty_dir(dir);
+			if (path_exists(lock_file)) message(lang::t("tool.busy"), MB_ICONINFORMATION);
+			else message(lang::f("err.engine_path", {path}), MB_ICONWARNING);  // (no such folder, or not writable)
+			return std::nullopt;
+		}
+	}
 	if (wthor && !prepare_wthor_players(path, slash, dir, m)) {
 		if (made_dir) remove_empty_dir(dir);
 		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
 		return std::nullopt;
 	}
-	if (use != FileUse::Write) {
+	if (use == FileUse::Rewrite) {
 		if (!copy_file(path, tmp)) {
 			if (!m.also_from.empty()) delete_file(m.also_from);
 			if (made_dir) remove_empty_dir(dir);
@@ -196,6 +282,7 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 		}
 		log(lang::f("log.file_via_temp", {path}));
 	}
+	record_writes();
 	(staged ? staged->moves : moves_after_job_).push_back(std::move(m));  // written there, then moved
 	return tp;
 }
@@ -206,34 +293,15 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 // file goes with the players of its folder (WTHOR.JOU), which the engine reads and adds to.
 std::optional<std::string> App::replace_path_or_say(const std::wstring &path, int role, JobFiles *staged)
 {
-	const size_t slash = path.find_last_of(L"\\/"), dot = path.find_last_of(L'.');
-	const std::wstring ext = dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash) ? path.substr(dot) : L"";
-	const std::wstring dir = path_join(temp_dir_, L"r" + std::to_wstring(++temp_files_));
-	const std::wstring tmp = path_join(dir, L"out" + ext);
-	std::optional<std::string> tp;
-	const bool made_dir = make_dir(dir);
-	if (made_dir || dir_exists(dir)) tp = engine_path(tmp, false);
-	if (!tp) {
-		if (made_dir) remove_empty_dir(dir);
-		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
-		return std::nullopt;
-	}
-	PendingMove m{tmp, path, role, true};
-	m.temp_dir = dir;
-	if (is_wthor_ext(ext) && !prepare_wthor_players(path, slash, dir, m)) {
-		if (made_dir) remove_empty_dir(dir);
-		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
-		return std::nullopt;
-	}
-	(staged ? staged->moves : moves_after_job_).push_back(std::move(m));
-	return tp;
+	return engine_path_or_say(path, FileUse::Replace, role, staged);
 }
 
 void App::job_error(int role)
 {
 	const int job = role == 2 ? tool_end_id_ : role == 0 ? learn_end_id_ : 0;
+	if (job) stop_waiting_script(role == 2 ? ScriptWait::Tool : ScriptWait::Learn);
 	for (auto &m : moves_after_job_)
-		if (m.role == role && m.job == job && m.replace) m.failed = true;
+		if (m.role == role && m.job == job) m.failed = true;
 }
 
 namespace {
@@ -277,26 +345,45 @@ bool put_in_place(const std::wstring &from, const std::wstring &to)
 
 }  // namespace
 
-// after a job of the engine: the files it wrote in the temporary folder go to their places (a file that replaces
-// another only when the job has ended well and said no error)
-void App::finish_moves(int role, bool ended_well, int job)
+// after a job of the engine: the files it wrote in the temporary folder go to their places only when the job has
+// ended well and said no error (and for book export, ended with a complete depth line); returns false if any output
+// file was discarded or failed to move into place.
+bool App::finish_moves(int role, bool ended_well, int job)
 {
+	bool all_ok = true;
 	for (auto it = moves_after_job_.begin(); it != moves_after_job_.end();) {
 		if (it->role != role || it->job != job) {
 			++it;
 			continue;
 		}
-		if (it->replace && (!ended_well || it->failed || (it->book_text && !complete_book_text(it->from)))) {
-			if (it->book_text || path_exists(it->from)) log(lang::f("log.file_not_replaced", {it->to}));
+		const bool written = file_exists(it->from);
+		if (!written && it->optional) {
+			// (nothing to put in place)
+		} else if (!ended_well || it->failed || !written || (it->book_text && !complete_book_text(it->from))) {
+			all_ok = false;
+			log(lang::f("log.file_not_replaced", {it->to}));
 			delete_file(it->from);
 			if (!it->also_from.empty()) delete_file(it->also_from);
-		} else if (path_exists(it->from)) {
-			// (the players first: their list only grows, so it also suits the games that are there)
-			bool ok = it->also_from.empty() || !path_exists(it->also_from) || put_in_place(it->also_from, it->also_to);
-			ok = ok && put_in_place(it->from, it->to);
+		} else {
+			const bool players = !it->also_from.empty() && file_exists(it->also_from);
+			const bool had_players = players && path_exists(it->also_to);
+			const std::wstring backup = path_join(it->temp_dir, L"old.jou");
+			bool ok = !players || ((!had_players || copy_file(it->also_to, backup)) &&
+			                       put_in_place(it->also_from, it->also_to));
+			if (ok && !put_in_place(it->from, it->to)) {
+				ok = false;
+				if (players) {
+					if (had_players) {
+						if (!put_in_place(backup, it->also_to))
+							log(lang::f("log.file_not_moved", {it->also_to, backup}));
+					} else {
+						delete_file(it->also_to);
+						if (path_exists(it->also_to)) log(lang::f("log.file_not_replaced", {it->also_to}));
+					}
+				}
+			} else if (had_players) delete_file(backup);
 			log(lang::f(ok ? "log.file_moved" : "log.file_not_moved", {it->to, it->from}));
-		} else if (!it->also_from.empty()) {
-			delete_file(it->also_from);
+			if (!ok) all_ok = false;
 		}
 		remove_empty_dir(it->temp_dir);
 		it = moves_after_job_.erase(it);
@@ -310,6 +397,11 @@ void App::finish_moves(int role, bool ended_well, int job)
 		remove_empty_dir(it->temp_dir);
 		it = reads_after_job_.erase(it);
 	}
+	for (auto it = active_writes_.begin(); it != active_writes_.end();) {
+		if (it->role == role && it->job == job) it = active_writes_.erase(it);
+		else ++it;
+	}
+	return all_ok;
 }
 
 void App::cleanup_read_temps(int role)
@@ -395,7 +487,8 @@ void App::tool_line(const std::string &line)
 		if (tool_busy_ && m == tool_end_id_) tool_ended(false);
 		return;
 	}
-	if (line.starts_with("ERROR")) job_error(2);
+	if (line.starts_with("ERROR") || line.starts_with("FATAL ERROR") ||
+	    (line.starts_with("@save ") && Fields(line).num("ok").value_or(0) == 0)) job_error(2);
 	if (line.starts_with("New book")) return;  // the empty book the tool engine makes for itself
 	log(lang::t("engine.tool") + L": " + engine_text(line));
 }
@@ -408,7 +501,7 @@ void App::tool_ended(bool stopped)
 	log(lang::f(stopped ? "tool.stopped" : "tool.ended", {tool_label_, std::to_wstring(s / 60), std::to_wstring(s % 60)}));
 	eng_[2].proc.close(stopped ? 0 : 2000);
 	eng_[2].alive = false;
-	finish_moves(2, !stopped, job);
+	if (!finish_moves(2, !stopped, job)) stop_waiting_script(ScriptWait::Tool);
 	delete_file(path_join(temp_dir_, L"nobook-tool.dat"));
 	update_menu();
 	invalidate();
@@ -652,7 +745,7 @@ bool App::book_job(int id, std::string *command, std::wstring *warning, JobFiles
 			*command = "book save";
 			return true;
 		}
-		auto p = engine_path_or_say(f, FileUse::Write, 0, files);
+		auto p = engine_path_or_say(f, FileUse::Direct, 0, files);
 		if (!p) return false;
 		*command = "book save " + *p;
 		return true;

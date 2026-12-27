@@ -249,7 +249,7 @@ range.threads=线程数
 range.threads.note=0 为全部。更改后重启引擎
 learnopt.window=学习的设置（发送给主引擎）
 learnopt.expand=同时扩展的数量
-learnopt.expand.note=数值或 auto（空为引擎原设置）
+learnopt.expand.note=数值或 auto（空为引擎的 config.ini 中的值，没有则为 auto）
 learnopt.store=同时加入的棋谱数
 learnopt.store.note=数值或 auto
 learnopt.interval=按时间保存（分钟）
@@ -350,6 +350,7 @@ command.note=用 | 分隔可输入多条。从当前局面执行，结束前分�
 err.engine_path=无法把此文件位置传给引擎（含空格或引擎无法读取的字符，且没有短文件名）：\n{0}
 err.book_name=无法把此 book 位置传给引擎（book 的文件名含有系统代码页中没有的字符，或即使文件夹使用短名称也超过 252 字节；引擎会打开别的 book，因此不启动主引擎。请改文件名或放到较短的位置）：{0}
 err.engine_name=无法把此文件位置传给引擎（过长或含有系统代码页中没有的字符，且没有短文件名）：{0}
+err.temp_dir=无法创建临时文件夹，因此无法启动。请检查可用空间以及是否可以写入：\n{0}
 err.command_letters=命令中有引擎无法读取的字符（系统代码页中没有的字符），未发送该命令
 
 # 棋谱文件（base）

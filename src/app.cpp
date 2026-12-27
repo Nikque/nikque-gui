@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <limits>
 #include <utility>
 
 #include "lang.h"
@@ -73,18 +74,128 @@ int Layout::square_at(float x, float y) const
 
 // ---- the start (App::run of each system calls these around the making of its window)
 
-void App::prepare()
+// The number of the process in the name of a temporary folder of this program: "<prefix><pid>" (up to 0.42) or
+// "<prefix><pid>-<n>", in the figures this program writes. 0 for any other name (letters after the numbers, a 0 before
+// them, a number out of range): a folder of the user, which nothing here opens or deletes.
+static unsigned temp_folder_pid(std::wstring_view name, std::wstring_view prefix)
+{
+	if (!name.starts_with(prefix)) return 0;
+	name.remove_prefix(prefix.size());
+	auto number = [](std::wstring_view s, unsigned limit) {
+		if (s.empty() || s.front() == L'0') return 0u;
+		unsigned n = 0;
+		for (wchar_t ch : s) {
+			if (ch < L'0' || ch > L'9') return 0u;
+			const unsigned digit = ch - L'0';
+			if (n > (limit - digit) / 10) return 0u;
+			n = n * 10 + digit;
+		}
+		return n;
+	};
+	const auto dash = name.find(L'-');
+	if (dash != name.npos && !number(name.substr(dash + 1), 100000)) return 0;
+	return number(name.substr(0, dash), (std::numeric_limits<int>::max)());
+}
+
+bool App::init_temp_dir(bool (*create)(const std::wstring &))
+{
+	namespace fs = std::filesystem;
+	std::wstring base = temp_folder();
+	while (base.size() > 1 && (base.back() == L'\\' || base.back() == L'/')) {
+#if defined(_WIN32)
+		if (base.size() == 3 && base[1] == L':') break;
+#endif
+		base.pop_back();
+	}
+	const std::wstring prefix = L"nikque-gui-";
+	const std::wstring pid_head = prefix + std::to_wstring(process_id()) + L"-";
+	temp_dir_.clear();
+	if (base.empty()) return false;
+	auto sys_path = [](const std::wstring &p) {
+#if defined(_WIN32)
+		return fs::path(p);
+#else
+		return fs::path(narrow(p));
+#endif
+	};
+	std::error_code ec;
+	int unlocked = 0;
+	for (unsigned seq = 1; seq <= 100000; ++seq) {
+		const std::wstring cand = path_join(base, pid_head + std::to_wstring(seq));
+		if (!create(cand)) {
+			if (!path_exists(cand)) return false;
+			continue;
+		}
+		if (temp_lock_.lock(path_join(cand, L".lock"), true)) {
+			temp_dir_ = cand;
+			break;
+		}
+		// made but not locked (no space on the drive, ...): not used, nor left there (it was made just now: nothing of the
+		// user is in it); a few tries only
+		fs::remove_all(sys_path(cand), ec);
+		if (++unlocked == 100) return false;
+	}
+	if (temp_dir_.empty()) return false;
+	// Clean up stale temporary folders left by earlier crashed runs, never touching folders held by live windows.
+	for (fs::directory_iterator it(sys_path(base), ec), end; !ec && it != end; it.increment(ec)) {
+		const auto &entry = *it;
+		std::error_code entry_ec;
+		if (!fs::is_directory(entry.symlink_status(entry_ec)) || entry_ec) continue;
+#if defined(_WIN32)
+		if (GetFileAttributesW(entry.path().c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+#endif
+#if defined(_WIN32)
+		const std::wstring name = entry.path().filename().wstring();
+		const std::wstring full = entry.path().wstring();
+#else
+		const std::wstring name = widen(entry.path().filename().string());
+		const std::wstring full = widen(entry.path().string());
+#endif
+		const unsigned pid = temp_folder_pid(name, prefix);
+		if (!pid || same_file(full, temp_dir_)) continue;
+		const std::wstring lock_file = path_join(full, L".lock");
+		if (path_exists(lock_file)) {
+			FileLock probe;
+			if (!probe.lock(lock_file, false)) continue;  // another window holds this folder
+#if defined(_WIN32)
+			// (a file held open cannot be deleted here; a window holds its own from the moment it makes it. Elsewhere it is
+			// made, then locked: the lock is kept, so that a window starting now does not get this folder)
+			probe.close();
+#endif
+			fs::remove_all(entry.path(), entry_ec);
+			continue;
+		}
+		if (!process_alive(pid)) fs::remove_all(entry.path(), entry_ec);
+	}
+	return true;
+}
+
+void App::cleanup_temp_dir()
+{
+	temp_lock_.close();
+	if (temp_dir_.empty()) return;
+	std::error_code ec;
+#if defined(_WIN32)
+	std::filesystem::remove_all(temp_dir_, ec);
+#else
+	std::filesystem::remove_all(narrow(temp_dir_), ec);
+#endif
+}
+
+bool App::prepare()
 {
 	measure::start();
 	exe_dir_ = exe_path();
 	exe_dir_.resize(exe_dir_.find_last_of(L"\\/"));
 	ini_path_ = path_join(exe_dir_, L"config.ini");
-	temp_dir_ = temp_folder() + L"nikque-gui-" + std::to_wstring(process_id());
-	make_dir(temp_dir_);
-
 	load_config();
+	if (!init_temp_dir()) {
+		message(lang::f("err.temp_dir", {temp_folder()}), MB_ICONERROR);
+		return false;
+	}
 	// the numbers of the requests from near the end of their range (measuring build only: a test of their turn)
 	if constexpr (measure::kOn) next_id_ = ini_.get_int("measure", "first_id", 0, 0, kMaxRequestId);
+	return true;
 }
 
 void App::started()

@@ -74,10 +74,34 @@ private:
 // the same file by name (the case of the letters ignored on Windows)
 bool same_file(const std::wstring &a, const std::wstring &b);
 
+// an exclusive lock on a file (held while the app runs so another window knows its temporary folder is in use;
+// released automatically by the OS if the process ends abnormally)
+class FileLock {
+public:
+	FileLock() = default;
+	FileLock(const FileLock &) = delete;
+	FileLock &operator=(const FileLock &) = delete;
+	~FileLock() { close(); }
+	// creates (when `create`) or opens `path` and locks it exclusively without waiting (false when held by another process)
+	// `temporary`: the file is deleted when the lock is let go
+	bool lock(const std::wstring &path, bool create = true, bool temporary = false);
+	void close();
+	bool locked() const noexcept;
+
+private:
+#if defined(_WIN32)
+	HANDLE h_ = INVALID_HANDLE_VALUE;
+#else
+	int fd_ = -1;
+	std::wstring path_;  // the file to delete at the end (empty: it stays)
+#endif
+};
+
 // the program file, the folder for temporary files (with its separator at the end), the number of this process
 std::wstring exe_path();
 std::wstring temp_folder();
 unsigned process_id();
+bool process_alive(unsigned pid);  // true when still running or uncertain (access denied)
 // the names of the engine programs this computer runs, the fastest first (Windows: by the instructions of the CPU)
 std::vector<std::wstring> engine_exe_names();
 // the local time of `t`

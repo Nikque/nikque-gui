@@ -57,6 +57,22 @@ bool same_file(const std::wstring &a, const std::wstring &b)
 	return CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
+bool FileLock::lock(const std::wstring &path, bool create, bool temporary)
+{
+	close();
+	h_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | (temporary ? DELETE : 0), 0, nullptr, create ? OPEN_ALWAYS : OPEN_EXISTING,
+	                 FILE_ATTRIBUTE_HIDDEN | (temporary ? FILE_FLAG_DELETE_ON_CLOSE : 0), nullptr);
+	return h_ != INVALID_HANDLE_VALUE;
+}
+
+void FileLock::close()
+{
+	if (h_ != INVALID_HANDLE_VALUE) CloseHandle(h_);
+	h_ = INVALID_HANDLE_VALUE;
+}
+
+bool FileLock::locked() const noexcept { return h_ != INVALID_HANDLE_VALUE; }
+
 int seek64(FILE *f, long long at, int whence) { return _fseeki64(f, at, whence); }
 
 long long tell64(FILE *f) { return _ftelli64(f); }
@@ -125,6 +141,18 @@ std::wstring temp_folder()
 }
 
 unsigned process_id() { return GetCurrentProcessId(); }
+
+bool process_alive(unsigned pid)
+{
+	if (pid == 0) return false;
+	if (pid == GetCurrentProcessId()) return true;
+	HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+	if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+	DWORD code = 0;
+	const bool alive = GetExitCodeProcess(h, &code) != 0 && code == STILL_ACTIVE;
+	CloseHandle(h);
+	return alive;
+}
 
 namespace {
 

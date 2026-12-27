@@ -15,6 +15,7 @@ Rules:
 - When `wait` or `waitgame` ends because its time ran out, the log says so.
 - Relative paths are relative to the folder of the script.
 - If a line has an error, it is written to the log and the script stops.
+- If an `edax` or `tool` command fails (the engine writes an ERROR line, or the output file is not made, for example), this is also written to the log and the script stops.
 - `run` runs another script (up to 4 levels deep).
 
 ## Commands
@@ -75,6 +76,7 @@ Rules:
 - Commands are converted to the characters the engine can read (the system code page) before they are sent.
 - A folder name with Japanese characters can be passed with or without `"…"`. Use `"…"` when the name contains spaces.
 - A name without `"…"` is passed to the engine as is, so a relative path is relative to the engine folder.
+- An output file, with or without `"…"`, is written elsewhere and put in its place when it is complete. If the command is stopped or fails, the former file stays.
 - `learn` commands run later as jobs in the queue, so their `"…"` names are sent unchanged. Use names without spaces.
 - If a command contains characters the engine cannot read, it is written to the log and the script stops.
 

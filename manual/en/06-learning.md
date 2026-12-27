@@ -79,7 +79,8 @@ Learning → Learning settings…: settings sent to the main engine (`[learn_opt
 
 | Item | Meaning |
 |---|---|
-| positions expanded at once, games stored at once | a number or auto (empty: the engine's setting) |
+| positions expanded at once | a number or auto. Empty: the value of `book-expand-tasks` in the `config.ini` next to the engine program, or auto if it is not there |
+| games stored at once | a number or auto (empty: the engine's setting) |
 | save every n minutes, save every n rounds | files saved on the way (0 minutes: not by time; 0 rounds: only at the end) |
 | random seed, the same book every time | to make the same book again |
 | largest number of rounds of leaf recalculation | it ends at a round that changes nothing |

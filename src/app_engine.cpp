@@ -506,7 +506,7 @@ void App::stop_engines(std::function<void()> then)
 bool App::refuse_while_book_busy()
 {
 	if (refuse_while_saving()) return true;
-	if (!learning_) return false;
+	if (!learning_ && !load_wait_.end_id) return false;
 	message(lang::t("learn.busy"), MB_ICONINFORMATION);
 	return true;
 }
@@ -901,6 +901,7 @@ void App::on_engine(WPARAM tag, LPARAM event)
 		if (role == 0 && line.starts_with("@save") && (line.size() == 5 || line[5] == ' ')) {
 			// the result of a save of the book: "@save ok=1 file=..." (ok=0: not saved, the file is as it was)
 			const bool ok = Fields(line).num("ok").value_or(0) != 0;
+			if (!ok && learning_) job_error(0);
 			if (book_saving_) save_said_ = ok ? 1 : 0;
 			else if (!ok) log(lang::t("engine.main") + L": " + engine_text(line));
 			continue;
@@ -1203,7 +1204,7 @@ void App::on_engine(WPARAM tag, LPARAM event)
 			if (load_wait_.end_id) load_answered(true);  // (first: forget_main_requests forgets it)
 			forget_main_requests();
 			const int job = std::exchange(learn_end_id_, 0);
-			if (learning_) finish_moves(0, false, job);  // (ended in the middle of a job: what it wrote is not put in place)
+			if (learning_ && !finish_moves(0, false, job)) stop_waiting_script(ScriptWait::Learn);  // (ended in the middle of a job: what it wrote is not put in place)
 			cleanup_read_temps(0);
 			learning_ = false;
 			queue_running_ = false;
@@ -1371,6 +1372,10 @@ void App::request_missing(std::string &out, const Position &p)
 // or a hint keeps the engine's main loop, and the answer would only come after it.)
 void App::watch_engines()
 {
+	// If a WM_FRAME notification was lost while waiting for the screen (e.g., PostMessageW failed while learning
+	// progress lines were held), drain them here once the next frame is ready so learning completion is never missed.
+	if ((lines_wait_ || frame_waits_ || anim_frame_waits_ || log_frame_waits_) && gfx_.frame_ready(WM_FRAME))
+		frame_came();
 	const auto now = std::chrono::steady_clock::now();
 	for (int role = 0; role < 2; ++role) {
 		EngineSlot &s = eng_[role];

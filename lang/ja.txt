@@ -249,7 +249,7 @@ range.threads=スレッドの数
 range.threads.note=0 は全部の論理 CPU。変えるとエンジンを再起動します
 learnopt.window=学習の設定（メインエンジンに送る）
 learnopt.expand=同時に広げる数
-learnopt.expand.note=数か auto（空はエンジンの設定のまま）
+learnopt.expand.note=数か auto（空は、エンジンの config.ini の値、無ければ auto）
 learnopt.store=同時に入れる棋譜の数
 learnopt.store.note=数か auto
 learnopt.interval=時間ごとの保存（分）
@@ -350,6 +350,7 @@ command.note=| で区切ると複数のコマンド。今の局面から実行�
 err.engine_path=このファイルの場所は、エンジンに渡せません（空白か、エンジンの読めない文字があり、短い名前もありません）：\n{0}
 err.book_name=この book の場所は、エンジンに渡せません（book のファイル名にシステムの文字コードに無い文字があるか、フォルダを短い名前にしても 252 バイトを超えます。エンジンが別の book を開いてしまうので、メインエンジンを起動しません。ファイル名を変えるか、短い場所に置いてください）：{0}
 err.engine_name=このファイルの場所は、エンジンに渡せません（長すぎるか、システムの文字コードに無い文字があり、短い名前もありません）：{0}
+err.temp_dir=一時フォルダを作れないので、起動できません。空き容量と、書き込めるかを確かめてください：\n{0}
 err.command_letters=コマンドに、エンジンの読めない文字（システムの文字コードに無い文字）があります。コマンドは送りませんでした
 
 # 棋譜のファイル（base）

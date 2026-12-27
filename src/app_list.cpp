@@ -408,7 +408,7 @@ void App::list_command(int id)
 void App::list_from_book()
 {
 	using lang::t;
-	if (!eng_[0].alive || learning_) {
+	if (!eng_[0].alive || learning_ || load_wait_.end_id) {
 		set_status(t("learn.no_engine"));
 		return;
 	}
@@ -436,7 +436,7 @@ void App::list_from_book()
 bool App::ask_book_lines(int loss, int depth, int n, bool add)
 {
 	// (one at a time: the answer of one asked before has not come)
-	if (!eng_[0].alive || learning_ || list_book_id_) return false;
+	if (!eng_[0].alive || learning_ || load_wait_.end_id || list_book_id_) return false;
 	const int id = new_id();
 	const std::wstring file = book_lines_file(id);  // a file of its own (an answer never reads the file of another)
 	delete_file(file);

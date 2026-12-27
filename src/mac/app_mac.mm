@@ -362,8 +362,7 @@ int virtual_key(NSEvent *e)
 - (void)closeForGood
 {
 	// the temporary folder of this run (empty books, files given to the engines)
-	std::error_code ec;
-	std::filesystem::remove_all(ng::narrow(self.app->temp_dir_), ec);
+	self.app->cleanup_temp_dir();
 	for (auto &[id, t] : timers_) [t invalidate];
 	timers_.clear();
 	[self.window orderOut:nil];
@@ -505,7 +504,7 @@ int App::run(HINSTANCE, int)
 		g_app_delegate.app = this;
 		NSApp.delegate = g_app_delegate;
 
-		prepare();
+		if (!prepare()) return 1;
 
 		const int w = ini_.get_int("window", "w", 1280, 400, 16000);
 		const int h = ini_.get_int("window", "h", 820, 300, 16000);

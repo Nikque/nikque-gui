@@ -249,7 +249,7 @@ range.threads=執行緒數
 range.threads.note=0 為全部。變更後重新啟動引擎
 learnopt.window=學習的設定（傳送給主引擎）
 learnopt.expand=同時擴展的數量
-learnopt.expand.note=數值或 auto（空為引擎原設定）
+learnopt.expand.note=數值或 auto（空為引擎的 config.ini 中的值，沒有則為 auto）
 learnopt.store=同時加入的棋譜數
 learnopt.store.note=數值或 auto
 learnopt.interval=按時間儲存（分鐘）
@@ -350,6 +350,7 @@ command.note=用 | 分隔可輸入多條。從目前局面執行，結束前分�
 err.engine_path=無法把此檔案位置傳給引擎（含空格或引擎無法讀取的字元，且沒有短檔名）：\n{0}
 err.book_name=無法把此 book 位置傳給引擎（book 的檔名含有系統字碼頁中沒有的字元，或即使資料夾使用短名稱也超過 252 位元組；引擎會開啟別的 book，因此不啟動主引擎。請改檔名或放到較短的位置）：{0}
 err.engine_name=無法把此檔案位置傳給引擎（過長或含有系統字碼頁中沒有的字元，且沒有短檔名）：{0}
+err.temp_dir=無法建立暫存資料夾，因此無法啟動。請檢查可用空間以及是否可以寫入：\n{0}
 err.command_letters=命令中有引擎無法讀取的字元（系統字碼頁中沒有的字元），未傳送該命令
 
 # 棋譜檔案（base）

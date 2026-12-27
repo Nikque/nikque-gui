@@ -4,6 +4,8 @@
 #include "../platform.h"
 
 #include <fcntl.h>
+#include <signal.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
@@ -193,7 +195,45 @@ std::wstring temp_folder()
 	return t;
 }
 
+bool FileLock::lock(const std::wstring &path, bool create, bool temporary)
+{
+	close();
+	const std::string name = u8(path);
+	const int fd = ::open(name.c_str(), (create ? O_CREAT : 0) | O_RDWR | O_CLOEXEC, 0600);
+	if (fd < 0) return false;
+	// (locked, but no longer the file of that name: the one who held it has deleted it in between, and another may lock a
+	// new one there)
+	struct stat held, there;
+	if (::flock(fd, LOCK_EX | LOCK_NB) != 0 || ::fstat(fd, &held) != 0 || ::stat(name.c_str(), &there) != 0 ||
+	    held.st_dev != there.st_dev || held.st_ino != there.st_ino) {
+		::close(fd);
+		return false;
+	}
+	fd_ = fd;
+	if (temporary) path_ = path;
+	return true;
+}
+
+void FileLock::close()
+{
+	if (fd_ >= 0) {
+		if (!path_.empty()) ::unlink(u8(path_).c_str());  // (while it is locked: nobody else has it)
+		::close(fd_);
+	}
+	fd_ = -1;
+	path_.clear();
+}
+
+bool FileLock::locked() const noexcept { return fd_ >= 0; }
+
 unsigned process_id() { return static_cast<unsigned>(::getpid()); }
+
+bool process_alive(unsigned pid)
+{
+	if (pid == 0) return false;
+	if (pid == process_id()) return true;
+	return ::kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM;
+}
 
 std::vector<std::wstring> engine_exe_names()
 {

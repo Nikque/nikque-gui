@@ -542,7 +542,7 @@ static void test_learn_queue()
 static void test_learn_options()
 {
 	auto a = make_app();
-	CHECK(a->learn_options_commands().empty());
+	CHECK(a->learn_options_commands() == "book-expand-tasks auto\n");  // (test_expand_tasks_empty)
 	a->ini_.set("learn_options", "book-store-tasks", "4");
 	a->ini_.set("learn_options", "book-expand-tasks", "auto");
 	a->ini_.set("learn_options", "book-seed", "12x");
@@ -551,6 +551,58 @@ static void test_learn_options()
 	a->ini_.set("learn_options", "book-store-auto-save", "off");
 	a->ini_.set("learn_options", "book-merge-auto-save", "");
 	CHECK(a->learn_options_commands() == "book-expand-tasks auto\nbook-store-tasks 4\nbook-reproducible on\nbook-store-auto-save off\n");
+}
+
+// The number of leaves expanded at once left empty: "auto" is sent, for an engine told nothing expands one after the
+// other; but a value that the user gave in the files of the engine stays.
+static void test_expand_tasks_empty()
+{
+	auto a = make_app();
+	const std::wstring dir = a->temp_dir_ + L"ng-engine-files";
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	CHECK(make_dir(dir) && make_dir(dir + L"\\bin"));
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(dir));
+		a->ini_.set(sec, "exe", "bin\\engine.exe");
+	}
+	const std::string sent = "book-expand-tasks auto\n";
+	CHECK(a->learn_options_commands() == sent);
+	a->ini_.set("learn_options", "book-expand-tasks", "3x");  // (not read)
+	CHECK(a->learn_options_commands() == sent);
+	a->ini_.set("learn_options", "book-expand-tasks", "");
+	for (const std::wstring &file : {dir + L"\\bin\\config.ini", dir + L"\\edax.ini"}) {
+		for (const char *text : {"level = 18\nbook-expand-tasks = 4\n", "\xEF\xBB\xBF" "book-expand-tasks=1", "# a note\r\nSet Book Expand_Tasks = auto  # note\r\n",
+		                         "book-expand-tasks\t2\r\n"}) {
+			CHECK(write_file(file, text));
+			CHECK(a->learn_options_commands().empty());
+		}
+		a->ini_.set("learn_options", "book-expand-tasks", "8");  // (the one of the window goes first)
+		CHECK(a->learn_options_commands() == "book-expand-tasks 8\n");
+		a->ini_.set("learn_options", "book-expand-tasks", "");
+		for (const char *text : {"", "# book-expand-tasks = 4\n", "[learn_options]\r\nbook-expand-tasks=\r\n", "book-expand-tasks\n", "book-store-tasks = 4\n"}) {
+			CHECK(write_file(file, text));
+			CHECK(a->learn_options_commands() == sent);
+		}
+		CHECK(delete_file(file));
+	}
+	// sent to the engine: at once from the window, and nothing says that the value before stays in it
+	start_engine(*a, L"--engine read");
+	std::vector<std::wstring> texts(9);
+	texts[0] = L"4";
+	a->apply_learn_options(texts);
+	texts[0].clear();
+	a->apply_learn_options(texts);
+	feed(*a, "");
+	const std::string got = engine_read();
+	const size_t four = got.find("book-expand-tasks 4\n");
+	CHECK(four != std::string::npos && got.find(sent, four) != std::string::npos);
+	CHECK(!logged(*a, L"book-expand-tasks"));
+	// an engine that does not know it says so, and goes on
+	feed(*a, "!WARNING: Unknown command: \"book-expand-tasks auto\"\n");
+	CHECK(a->eng_[0].alive && !a->learning_);
+	a->eng_[0].proc.close(0);
+	std::filesystem::remove_all(dir, ec);
 }
 
 // The learning settings changed while the main engine learns go to it when that learning has ended, before the next
@@ -620,7 +672,7 @@ static void test_learn_options_emptied()
 	a->log_.clear();
 	texts[0].clear();  // (book-expand-tasks: sent, emptied now)
 	a->apply_learn_options(texts);
-	CHECK(logged(*a, lang::f("learnopt.emptied", {L"book-expand-tasks, book-store-tasks"})));
+	CHECK(logged(*a, said));  // (book-expand-tasks has "auto" for it: test_expand_tasks_empty)
 	auto b = make_app();  // (nothing sent to its engine)
 	start_engine(*b);
 	b->apply_learn_options(std::vector<std::wstring>(9));
@@ -3779,7 +3831,7 @@ static void test_script_convert_out()
 	a->stop_tool();
 	// only first quoted: first is Read (not queued to move)
 	CHECK(a->script_command("tool base convert \"my in.txt\" out2.txt", 1, &err));
-	CHECK(a->tool_busy_ && a->moves_after_job_.empty());
+	CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1);
 	a->stop_tool();
 	delete_file(in);
 	delete_file(spaced_in);
@@ -4107,7 +4159,7 @@ static void test_script_base_append_unique()
 		a->stop_tool();
 		// only first quoted: first is Read
 		CHECK(a->script_command(base + "\"my in.txt\" out2.txt", 1, &err));
-		CHECK(a->tool_busy_ && a->moves_after_job_.empty());
+		CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1);
 		a->stop_tool();
 	}
 	std::filesystem::remove_all(dir, ec);
@@ -4160,6 +4212,11 @@ static void test_rewrite_wthor_jou()
 
 // Helper: a folder on a drive without 8.3 short names (here next to app_test.exe on D:) so FileUse::Read of a
 // spaced file name is guaranteed to go through temp_dir_.
+struct NoShortNames {
+	NoShortNames() { short_names = false; }
+	~NoShortNames() { short_names = true; }
+};
+
 static std::wstring no_short_name_test_dir(const wchar_t *name)
 {
 	const size_t slash = self.find_last_of(L"\\/");
@@ -4220,7 +4277,7 @@ static void test_script_base_problem_tofen()
 
 		// 3) only first quoted: first stays Read (not in moves_after_job_)
 		CHECK(a->script_command(base + "\"my in.txt\" 24 out_plain.txt", 1, &err));
-		CHECK(a->tool_busy_ && a->moves_after_job_.empty());
+		CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1);
 		a->stop_tool();
 	}
 	std::filesystem::remove_all(dir, ec);
@@ -4231,6 +4288,7 @@ static void test_script_base_problem_tofen()
 static void test_read_wthor_companions()
 {
 	auto a = make_app();
+	const NoShortNames no_short;
 	const std::wstring dir = no_short_name_test_dir(L"ng wtb read sp");
 	std::error_code ec;
 	std::filesystem::remove_all(dir, ec);
@@ -4299,6 +4357,7 @@ static void test_read_temp_cleanup()
 		a->ini_.set(sec, "exe", narrow(self));
 		a->ini_.set(sec, "eval", narrow(self));
 	}
+	const NoShortNames no_short;
 	const std::wstring dir = no_short_name_test_dir(L"ng read clean sp");
 	std::error_code ec;
 	std::filesystem::remove_all(dir, ec);
@@ -4505,9 +4564,11 @@ static void test_script_book_export_replace()
 	a->learning_ended();
 	CHECK(a->moves_after_job_.empty() && read_file(out, &text) && text == "new_export\n% depth 12\r\n");
 
-	// 5) "edax book save" remains FileUse::Write (not Replace, not book_text)
+	// 5) "edax book save" is FileUse::Direct (not Replace, not book_text): the engine saves a book under another name,
+	// then renames it, so the name goes to it as it is (a large book would not fit in the temporary folder)
 	CHECK(a->script_command("edax book save \"existing.dat\"", 1, &err));
 	CHECK(a->learning_ && a->moves_after_job_.empty());  // plain path written directly
+	CHECK(a->learn_cmd_.starts_with("book save ") && a->learn_cmd_.ends_with("existing.dat"));
 	a->learning_ended();
 	const std::wstring spaced_book = dir + L"\\my book.dat";
 	CHECK(write_file(spaced_book, "old_sb"));
@@ -4517,6 +4578,800 @@ static void test_script_book_export_replace()
 
 	a->eng_[0].proc.close(0);
 	std::filesystem::remove_all(dir, ec);
+}
+
+// Item 1 (0.43 regression): stopping a book learn (or .wtb book learn) that used a read-only temp copy deletes the
+// temp copy; continuing in the same window must recreate the temp copy from the original path (and again if stopped
+// a second time).
+static void test_continue_learn_temp_read()
+{
+	namespace fs = std::filesystem;
+	auto a = make_app();
+	const NoShortNames no_short;
+	const std::wstring dir = no_short_name_test_dir(L"ng learn cont sp");
+	std::error_code ec;
+	fs::remove_all(dir, ec);
+	make_dir(dir);
+	const std::wstring games = dir + L"\\my games.txt";
+	const std::wstring wtb = dir + L"\\my games.wtb", jou = dir + L"\\WTHOR.JOU", trn = dir + L"\\WTHOR.TRN";
+	const std::wstring book = dir + L"\\my book.dat", gam = book + L".gam";
+	CHECK(write_file(games, "f5d6\n") && write_file(wtb, "wtb_body") && write_file(jou, "jou_body") && write_file(trn, "trn_body"));
+	CHECK(write_file(book, "b0") && write_file(gam, "b1"));
+	CHECK(!engine_path(games, true).has_value() && !engine_path(wtb, true).has_value());
+	fs::last_write_time(gam, fs::last_write_time(book) + std::chrono::seconds(60));
+	for (const char *sec : {"nikque", "newedax"}) a->ini_.set(sec, "book", narrow(book));
+	a->message_hook_ = [&](const std::wstring &, UINT) { return IDOK; };
+
+	auto wait_load = [&] {
+		for (const ULONGLONG end = GetTickCount64() + 10000; a->load_wait_.end_id && GetTickCount64() < end; Sleep(1)) {
+			for (MSG m{}; a->load_wait_.end_id && PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE);)
+				a->on_engine(m.wParam, m.lParam);
+		}
+		CHECK(a->load_wait_.end_id == 0);
+	};
+
+	// 1) plain text games file via temp copy: start -> stop -> continue -> stop -> continue -> finish
+	start_engine(*a, L"--engine load ok");
+	a->pick_open_hook_ = [&](const std::wstring &) { return games; };
+	a->learn_command(cmd::LearnLearn);
+	CHECK(a->learning_ && a->learn_cmd_.starts_with("book learn "));
+	const std::wstring tmp1 = a->learn_cmd_.size() > 11 ? engine_text(a->learn_cmd_.substr(11)) : std::wstring();
+	CHECK(!tmp1.empty() && path_exists(tmp1));
+
+	a->stop_learning();
+	CHECK(!a->learning_ && !path_exists(tmp1));
+	a->eng_[0].proc.close(0);
+	a->eng_[0].book_arg.clear();
+	MSG m{};
+	while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) {}
+	start_engine(*a, L"--engine load ok");
+
+	a->continue_learning();
+	CHECK(a->load_wait_.end_id != 0);
+	wait_load();
+	CHECK(a->learning_ && a->learn_cmd_.starts_with("book learn "));
+	const std::wstring tmp2 = a->learn_cmd_.size() > 11 ? engine_text(a->learn_cmd_.substr(11)) : std::wstring();
+	std::string text;
+	CHECK(!tmp2.empty() && path_exists(tmp2) && read_file(tmp2, &text) && text == "f5d6\n");
+
+	// second stop + continue must still recreate a valid copy
+	a->stop_learning();
+	CHECK(!a->learning_ && !path_exists(tmp2));
+	a->eng_[0].proc.close(0);
+	a->eng_[0].book_arg.clear();
+	while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) {}
+	start_engine(*a, L"--engine load ok");
+	a->continue_learning();
+	CHECK(a->load_wait_.end_id != 0);
+	wait_load();
+	CHECK(a->learning_ && a->learn_cmd_.starts_with("book learn "));
+	const std::wstring tmp3 = a->learn_cmd_.size() > 11 ? engine_text(a->learn_cmd_.substr(11)) : std::wstring();
+	CHECK(!tmp3.empty() && path_exists(tmp3) && read_file(tmp3, &text) && text == "f5d6\n");
+	a->learning_ended();
+	CHECK(!a->learning_ && !path_exists(tmp3));
+
+	// 2) .wtb games file via temp copy: recreated with sibling WTHOR.JOU and WTHOR.TRN
+	a->pick_open_hook_ = [&](const std::wstring &) { return wtb; };
+	a->learn_command(cmd::LearnLearn);
+	CHECK(a->learning_ && a->learn_cmd_.starts_with("book learn "));
+	const std::wstring wtmp1 = a->learn_cmd_.size() > 11 ? engine_text(a->learn_cmd_.substr(11)) : std::wstring();
+	CHECK(!wtmp1.empty() && path_exists(wtmp1));
+	a->stop_learning();
+	CHECK(!path_exists(wtmp1));
+	a->eng_[0].proc.close(0);
+	a->eng_[0].book_arg.clear();
+	while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) {}
+	start_engine(*a, L"--engine load ok");
+	a->continue_learning();
+	CHECK(a->load_wait_.end_id != 0);
+	wait_load();
+	CHECK(a->learning_ && a->learn_cmd_.starts_with("book learn "));
+	const std::wstring wtmp2 = a->learn_cmd_.size() > 11 ? engine_text(a->learn_cmd_.substr(11)) : std::wstring();
+	const size_t sl = wtmp2.find_last_of(L"\\/");
+	const std::wstring wdir2 = sl == std::wstring::npos ? std::wstring() : wtmp2.substr(0, sl);
+	CHECK(!wtmp2.empty() && path_exists(wtmp2) && read_file(wtmp2, &text) && text == "wtb_body");
+	CHECK(!wdir2.empty() && read_file(path_join(wdir2, L"WTHOR.JOU"), &text) && text == "jou_body");
+	CHECK(!wdir2.empty() && read_file(path_join(wdir2, L"WTHOR.TRN"), &text) && text == "trn_body");
+	a->learning_ended();
+	CHECK(!path_exists(wtmp2) && !dir_exists(wdir2));
+
+	a->eng_[0].proc.close(0);
+	fs::remove_all(dir, ec);
+}
+
+// Item 2: Write and Rewrite temp copies (and companion WTHOR.JOU) must be discarded when a job is stopped, crashes,
+// or reports an ERROR line, leaving the original files intact.
+static void test_write_rewrite_discard_on_fail()
+{
+	auto a = make_app();
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(a->temp_dir_));
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	const NoShortNames no_short;
+	const std::wstring dir = no_short_name_test_dir(L"ng wr fail sp");
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	make_dir(dir);
+	const std::wstring txt = dir + L"\\my out.txt";
+	const std::wstring wtb = dir + L"\\my out.wtb", jou = dir + L"\\WTHOR.JOU";
+	std::string text;
+
+	// 1) Rewrite stopped: original .wtb and WTHOR.JOU must stay untouched
+	CHECK(write_file(wtb, "wtb_orig") && write_file(jou, "jou_orig"));
+	CHECK(a->engine_path_or_say(wtb, App::FileUse::Rewrite, 2).has_value() && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) {
+		const std::wstring tf = a->moves_after_job_[0].from, tj = a->moves_after_job_[0].also_from;
+		CHECK(write_file(tf, "wtb_half") && write_file(tj, "jou_half"));
+		a->finish_moves(2, false);
+		CHECK(!path_exists(tf) && !path_exists(tj));
+	}
+	CHECK(read_file(wtb, &text) && text == "wtb_orig");
+	CHECK(read_file(jou, &text) && text == "jou_orig");
+
+	// 2) Rewrite with engine ERROR: original file must stay untouched
+	CHECK(write_file(txt, "txt_orig"));
+	CHECK(a->engine_path_or_say(txt, App::FileUse::Rewrite, 2).has_value() && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) {
+		const std::wstring tf = a->moves_after_job_[0].from;
+		CHECK(write_file(tf, "txt_corrupt"));
+		a->job_error(2);
+		a->finish_moves(2, true);
+		CHECK(!path_exists(tf));
+	}
+	CHECK(read_file(txt, &text) && text == "txt_orig");
+
+	// 3) Write stopped: original file must stay untouched
+	CHECK(a->engine_path_or_say(txt, App::FileUse::Write, 2).has_value() && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) {
+		const std::wstring tf = a->moves_after_job_[0].from;
+		CHECK(write_file(tf, "txt_partial"));
+		a->finish_moves(2, false);
+		CHECK(!path_exists(tf));
+	}
+	CHECK(read_file(txt, &text) && text == "txt_orig");
+
+	// 4) Write with engine ERROR on .wtb: original .wtb and WTHOR.JOU must stay untouched
+	CHECK(a->engine_path_or_say(wtb, App::FileUse::Write, 2).has_value() && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) {
+		const std::wstring tf = a->moves_after_job_[0].from, tj = a->moves_after_job_[0].also_from;
+		CHECK(write_file(tf, "wtb_err") && write_file(tj, "jou_err"));
+		a->job_error(2);
+		a->finish_moves(2, true);
+		CHECK(!path_exists(tf) && !path_exists(tj));
+	}
+	CHECK(read_file(wtb, &text) && text == "wtb_orig");
+	CHECK(read_file(jou, &text) && text == "jou_orig");
+
+	// 5) Script "tool base append" stopped mid-way must not overwrite destination or WTHOR.JOU
+	const std::wstring in = dir + L"\\in.txt";
+	CHECK(write_file(in, "f5d6\n"));
+	a->script_dir_ = dir;
+	std::wstring err;
+	CHECK(a->script_command("tool base append in.txt \"my out.wtb\"", 1, &err));
+	CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty())
+		CHECK(write_file(a->moves_after_job_[0].from, "wtb_mid") && write_file(a->moves_after_job_[0].also_from, "jou_mid"));
+	a->stop_tool();
+	CHECK(a->moves_after_job_.empty());
+	CHECK(read_file(wtb, &text) && text == "wtb_orig");
+	CHECK(read_file(jou, &text) && text == "jou_orig");
+
+	std::filesystem::remove_all(dir, ec);
+}
+
+// Item 3: two jobs (e.g. main engine role 0 and tool engine role 2) must not concurrently reserve/write the same
+// folder's WTHOR.JOU; the second is refused until the first finishes and writes back WTHOR.JOU.
+static void test_wthor_jou_concurrent_write()
+{
+	auto a = make_app();
+	const NoShortNames no_short;
+	const std::wstring dir = no_short_name_test_dir(L"ng wthor lock sp");
+	const std::wstring other_dir = no_short_name_test_dir(L"ng wthor other sp");
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	std::filesystem::remove_all(other_dir, ec);
+	make_dir(dir);
+	make_dir(other_dir);
+	const std::wstring wtb_a = dir + L"\\a.wtb", wtb_b = dir + L"\\b.wtb", jou = dir + L"\\WTHOR.JOU";
+	const std::wstring wtb_other = other_dir + L"\\c.wtb";
+	CHECK(write_file(wtb_a, "a0") && write_file(wtb_b, "b0") && write_file(jou, "p1") && write_file(wtb_other, "c0"));
+	int busy_msgs = 0;
+	a->message_hook_ = [&](const std::wstring &, UINT) {
+		++busy_msgs;
+		return IDOK;
+	};
+
+	// role 0 starts writing a.wtb (reserves dir\WTHOR.JOU)
+	start_engine(*a);
+	{
+		App::JobFiles f0;
+		const auto p0 = a->engine_path_or_say(wtb_a, App::FileUse::Replace, 0, &f0);
+		CHECK(p0.has_value());
+		a->start_learning("book extract " + (p0 ? *p0 : std::string()), &f0);
+	}
+	CHECK(a->learning_ && a->moves_after_job_.size() == 1);
+
+	// while role 0 is active, role 2 cannot start writing b.wtb in the same folder (Replace, Rewrite, or Write)
+	for (const App::FileUse use : {App::FileUse::Replace, App::FileUse::Rewrite, App::FileUse::Write}) {
+		App::JobFiles f2;
+		const auto p2 = a->engine_path_or_say(wtb_b, use, 2, &f2);
+		CHECK(!p2.has_value());
+	}
+	CHECK(busy_msgs == 3);
+	CHECK(a->moves_after_job_.size() == 1);
+
+	// nor the file that role 0 writes itself, by any of its names (and any other file)
+	const std::wstring txt = dir + L"\\lines.txt";
+	{
+		App::JobFiles f0, f2;
+		CHECK(a->engine_path_or_say(txt, App::FileUse::Write, 0, &f0).has_value());
+		a->commit_job_files(0, a->learn_end_id_, f0);
+		CHECK(!a->engine_path_or_say(dir + L"\\.\\LINES.txt", App::FileUse::Replace, 2, &f2).has_value() && busy_msgs == 4);
+		CHECK(f2.moves.empty() && f2.writes.empty() && a->moves_after_job_.size() == 2);
+		a->moves_after_job_.pop_back();
+	}
+
+	// a .wtb in a DIFFERENT folder is still allowed concurrently
+	{
+		App::JobFiles f_other;
+		const auto po = a->engine_path_or_say(wtb_other, App::FileUse::Replace, 2, &f_other);
+		CHECK(po.has_value());
+		f_other.cancel();
+	}
+
+	// role 0 finishes and writes back updated WTHOR.JOU ("p1+a")
+	if (!a->moves_after_job_.empty())
+		CHECK(write_file(a->moves_after_job_[0].from, "a1") && write_file(a->moves_after_job_[0].also_from, "p1+a"));
+	a->learning_ended();
+	CHECK(!a->learning_ && a->moves_after_job_.empty());
+
+	// now role 2 can proceed and copies the updated WTHOR.JOU ("p1+a")
+	std::string text;
+	{
+		App::JobFiles f2;
+		const auto p2 = a->engine_path_or_say(wtb_b, App::FileUse::Replace, 2, &f2);
+		CHECK(p2.has_value() && f2.moves.size() == 1);
+		if (!f2.moves.empty()) {
+			CHECK(read_file(f2.moves[0].also_from, &text) && text == "p1+a");
+			CHECK(write_file(f2.moves[0].from, "b1") && write_file(f2.moves[0].also_from, "p1+a+b"));
+		}
+		a->commit_job_files(2, 99, f2);
+		a->finish_moves(2, true, 99);
+	}
+	CHECK(read_file(wtb_a, &text) && text == "a1");
+	CHECK(read_file(wtb_b, &text) && text == "b1");
+	CHECK(read_file(jou, &text) && text == "p1+a+b");
+
+	a->eng_[0].proc.close(0);
+	std::filesystem::remove_all(dir, ec);
+	std::filesystem::remove_all(other_dir, ec);
+}
+
+// Item 4: while continue_learning is loading the saved book (load_wait_.end_id != 0), starting a new learning or
+// script "edax" / "book reduce" must be refused so learn_end_id_ is not overwritten.
+static void test_edax_refused_during_load_wait()
+{
+	namespace fs = std::filesystem;
+	auto a = make_app();
+	const std::wstring book = a->temp_dir_ + L"ng-lw-book.dat", dev = book + L".dev";
+	CHECK(write_file(book, "b0") && write_file(dev, "b1"));
+	fs::last_write_time(dev, fs::last_write_time(book) + std::chrono::seconds(60));
+	for (const char *sec : {"nikque", "newedax"}) a->ini_.set(sec, "book", narrow(book));
+	const long long now = std::chrono::system_clock::to_time_t(std::chrono::system_clock::now());
+	a->ini_.set("learn", "last_command", "book deviate 2 4");
+	a->ini_.set("learn", "last_start", Position{}.to_board_string());
+	a->ini_.set("learn", "last_moves", "");
+	a->ini_.set("learn", "last_book", narrow(book));
+	a->ini_.set("learn", "last_started", std::to_string(now - 3600));
+	a->message_hook_ = [&](const std::wstring &, UINT) { return IDOK; };
+
+	start_engine(*a, L"--engine deaf 5000");
+	a->continue_learning();
+	CHECK(a->load_wait_.end_id != 0 && !a->learning_);
+
+	std::wstring err;
+	CHECK(!a->script_command("edax book negamax", 1, &err) && err == lang::t("learn.busy"));
+	CHECK(!a->learning_ && a->learn_end_id_ == 0);
+	CHECK(!a->script_command("book reduce 2 4", 1, &err) && err == lang::t("learn.busy"));
+	CHECK(a->refuse_while_book_busy());
+
+	a->eng_[0].proc.close(0);
+	delete_file(book);
+	delete_file(dev);
+}
+
+// Item 5: each App::prepare() creates a brand-new temp folder (never reusing an existing one with stale r1/out.txt),
+// cleans up old folders not held by a running window, and leaves live windows' temp folders untouched.
+static void test_temp_dir_unique_and_cleanup()
+{
+	namespace fs = std::filesystem;
+	wchar_t old_tmp[MAX_PATH * 4] = L"", old_temp[MAX_PATH * 4] = L"";
+	GetEnvironmentVariableW(L"TMP", old_tmp, static_cast<DWORD>(std::size(old_tmp)));
+	GetEnvironmentVariableW(L"TEMP", old_temp, static_cast<DWORD>(std::size(old_temp)));
+	const std::wstring priv = std::wstring(old_tmp) + L"ng-iso-temp\\";
+	std::error_code ec;
+	fs::remove_all(priv, ec);
+	make_dir(priv);
+	struct RestoreEnv {
+		std::wstring t1, t2, dir;
+		~RestoreEnv()
+		{
+			SetEnvironmentVariableW(L"TMP", t1.c_str());
+			SetEnvironmentVariableW(L"TEMP", t2.c_str());
+			std::error_code e;
+			fs::remove_all(dir, e);
+		}
+	} restore{old_tmp, old_temp, priv};
+	SetEnvironmentVariableW(L"TMP", priv.c_str());
+	SetEnvironmentVariableW(L"TEMP", priv.c_str());
+
+	// pre-populate stale folders matching current PID (both legacy name and -1) with stale r1\out.txt
+	const std::wstring pid_s = std::to_wstring(GetCurrentProcessId());
+	const std::wstring stale_legacy = priv + L"nikque-gui-" + pid_s;
+	const std::wstring stale_1 = priv + L"nikque-gui-" + pid_s + L"-1";
+	const std::wstring dead_locked = priv + L"nikque-gui-999999-1";
+	make_dir(stale_legacy);
+	make_dir(path_join(stale_legacy, L"r1"));
+	CHECK(write_file(path_join(stale_legacy, L"r1\\out.txt"), "stale_legacy"));
+	make_dir(stale_1);
+	make_dir(path_join(stale_1, L"r1"));
+	CHECK(write_file(path_join(stale_1, L"r1\\out.txt"), "stale_1"));
+	CHECK(write_file(path_join(stale_1, L".lock"), ""));  // unlocked: from a dead run
+	make_dir(dead_locked);
+	CHECK(write_file(path_join(dead_locked, L".lock"), ""));  // unlocked: from a dead run
+	CHECK(write_file(path_join(dead_locked, L"junk.txt"), "old"));
+
+	auto a1 = std::make_unique<App>();
+	std::vector<std::wstring> keep;
+	// a name that is not whole "<pid>" or "<pid>-<n>" is a folder of the user (999999: a process there never is)
+	for (const auto suffix : {L"backup", L"999999x", L"999999-", L"999999-1.bak", L"999999-1-2", L"999999 1", L"-999999",
+	                          L"999999-100001", L"42949672961", L"999999-42949672961", L"0", L"0001", L"\uff11\uff12"}) {
+		const auto dir = priv + L"nikque-gui-" + suffix;
+		CHECK(make_dir(dir));
+		keep.push_back(path_join(dir, L"keep"));
+		CHECK(write_file(keep.back(), "keep"));
+		if (suffix != std::wstring_view(L"backup")) CHECK(write_file(path_join(dir, L".lock"), ""));
+		fs::last_write_time(dir, fs::file_time_type::clock::now() - std::chrono::minutes(2), ec);
+		CHECK(!ec);
+	}
+	// a ".lock" that cannot be locked (a folder here): not known to be of a dead run
+	const std::wstring odd_lock = priv + L"nikque-gui-999998";
+	CHECK(make_dir(odd_lock) && make_dir(path_join(odd_lock, L".lock")));
+	keep.push_back(path_join(odd_lock, L"keep"));
+	CHECK(write_file(keep.back(), "keep"));
+	CHECK(a1->prepare());
+	for (const auto &f : keep) CHECK(file_exists(f));
+	CHECK(!a1->temp_dir_.empty() && dir_exists(a1->temp_dir_));
+	CHECK(!same_file(a1->temp_dir_, stale_legacy) && !same_file(a1->temp_dir_, stale_1));
+	CHECK(!path_exists(path_join(a1->temp_dir_, L"r1\\out.txt")));
+	// stale unlocked folders from dead runs were cleaned up
+	CHECK(!dir_exists(stale_1) && !dir_exists(dead_locked));
+	// legacy folder with live current PID and no .lock is NOT deleted while PID is alive
+	CHECK(dir_exists(stale_legacy));
+
+	// Replace in a1 must never pick up stale content
+	const std::wstring target = priv + L"target.txt";
+	CHECK(write_file(target, "keep_me"));
+	CHECK(a1->replace_path_or_say(target, 2).has_value() && a1->moves_after_job_.size() == 1);
+	if (!a1->moves_after_job_.empty()) CHECK(!path_exists(a1->moves_after_job_[0].from));
+	CHECK(!a1->finish_moves(2, true));
+	std::string text;
+	CHECK(read_file(target, &text) && text == "keep_me");
+
+	// a second live App gets its own distinct folder and must NOT delete a1's folder
+	auto a2 = std::make_unique<App>();
+	a2->prepare();
+	CHECK(!a2->temp_dir_.empty() && !same_file(a2->temp_dir_, a1->temp_dir_));
+	CHECK(dir_exists(a1->temp_dir_) && dir_exists(a2->temp_dir_));
+
+	// a folder made whose lock cannot be taken (a folder has its name) is not used: the next one is
+	auto a3 = std::make_unique<App>();
+	static std::wstring blocked;
+	blocked.clear();
+	CHECK(a3->init_temp_dir([](const std::wstring &dir) {
+		if (!make_dir(dir)) return false;
+		if (blocked.empty()) {
+			blocked = dir;
+			CHECK(make_dir(path_join(dir, L".lock")));
+		}
+		return true;
+	}));
+	CHECK(!blocked.empty() && blocked != a3->temp_dir_ && a3->temp_lock_.locked() && !path_exists(blocked));
+	a3->cleanup_temp_dir();
+	a1.reset();
+	a2.reset();
+
+	// the folder for temporary files is not there: no lock can be taken in it (given up after a few tries, not after
+	// making 100000 folders)
+	const std::wstring missing = priv + L"missing\\";
+	SetEnvironmentVariableW(L"TMP", missing.c_str());
+	SetEnvironmentVariableW(L"TEMP", missing.c_str());
+	auto a4 = std::make_unique<App>();
+	static int tries;
+	tries = 0;
+	CHECK(!a4->init_temp_dir([](const std::wstring &) { return ++tries > 0; }));
+	CHECK(tries == 100 && a4->temp_dir_.empty() && !a4->temp_lock_.locked());
+	// the program does not start, and says why
+	std::wstring said;
+	a4->message_hook_ = [&](const std::wstring &t, UINT) {
+		said += t;
+		return IDOK;
+	};
+	CHECK(!a4->prepare() && said == lang::f("err.temp_dir", {missing}));
+	lang::load(src_dir, "ja");  // (prepare() ran load_config())
+}
+
+// Item 6: when finish_moves fails (incomplete book export or put_in_place failure), a script waiting for that job
+// must stop instead of running the next line.
+static void test_script_stops_on_move_failure()
+{
+	auto a = make_app();
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(a->temp_dir_));
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	start_engine(*a);
+	const NoShortNames no_short;
+	const std::wstring dir = no_short_name_test_dir(L"ng scr mv fail sp");
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	make_dir(dir);
+	const std::wstring out = dir + L"\\out.txt";
+	const std::wstring spaced_out = dir + L"\\my out.txt";
+	const std::wstring in = dir + L"\\in.txt";
+	CHECK(write_file(out, "old_export\n") && write_file(spaced_out, "old_conv\n") && write_file(in, "f5d6\n"));
+	a->script_dir_ = dir;
+	std::wstring err;
+
+	const auto wtb = path_join(a->engine_dir(), L"a.wtb");
+	const auto jou = path_join(a->engine_dir(), L"WTHOR.JOU");
+	CHECK(write_file(wtb, "games") && write_file(jou, "old"));
+	CHECK(a->script_command("tool base append in.txt a.wtb", 1, &err));
+	CHECK(a->moves_after_job_.size() == 1);
+	std::string text;
+	if (!a->moves_after_job_.empty()) {
+		const auto &m = a->moves_after_job_.front();
+		CHECK(m.to == wtb && m.also_to == jou && read_file(m.from, &text) && text == "games");
+		CHECK(write_file(m.from, "partial"));
+	}
+	const std::wstring lock_file = jou + L".lock";
+	CHECK(path_exists(lock_file));
+	auto second = make_app();
+	second->message_hook_ = [](const std::wstring &, UINT) { return IDOK; };
+	const auto other = path_join(a->engine_dir(), L"b.wtb");
+	CHECK(!second->replace_path_or_say(other, 0));
+	a->stop_tool();
+	CHECK(read_file(wtb, &text) && text == "games");
+	CHECK(second->replace_path_or_say(other, 0));
+	CHECK(path_exists(lock_file));
+	CHECK(!second->finish_moves(0, true));
+	CHECK(!path_exists(lock_file));  // (nothing of it is left next to the games of the user)
+	// a folder that is not there: refused, not said to be in use
+	std::wstring refused;
+	second->message_hook_ = [&](const std::wstring &t, UINT) {
+		refused = t;
+		return IDOK;
+	};
+	const std::wstring nowhere = dir + L"\\none\\c.wtb";
+	CHECK(!second->replace_path_or_say(nowhere, 0) && refused == lang::f("err.engine_path", {nowhere}));
+	CHECK(second->moves_after_job_.empty() && second->active_writes_.empty());
+
+	for (auto command : {"edax book extract \"a.wtb\"", "edax b extract a.wtb"}) {
+		a->script_dir_ = a->engine_dir();
+		CHECK(a->script_command(command, 1, &err));
+		CHECK(a->moves_after_job_.size() == 1);
+		if (!a->moves_after_job_.empty()) {
+			const auto &m = a->moves_after_job_.front();
+			CHECK(m.replace && !m.book_text && m.also_to == jou && !path_exists(m.from));
+			CHECK(write_file(m.from, "new") && write_file(m.also_from, "players"));
+		}
+		HANDLE held = CreateFileW(wtb.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+		CHECK(held != INVALID_HANDLE_VALUE);
+		a->learning_ended();
+		if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+		CHECK(read_file(jou, &text) && text == "old" && read_file(wtb, &text) && text == "games");
+	}
+	{
+		// no players there before: those of the games that could not be put in place are not left alone
+		CHECK(delete_file(jou) && a->script_command("edax book extract a.wtb", 1, &err));
+		CHECK(a->moves_after_job_.size() == 1);
+		if (!a->moves_after_job_.empty())
+			CHECK(write_file(a->moves_after_job_.front().from, "new") && write_file(a->moves_after_job_.front().also_from, "players"));
+		HANDLE held = CreateFileW(wtb.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+		CHECK(held != INVALID_HANDLE_VALUE);
+		a->learning_ended();
+		if (held != INVALID_HANDLE_VALUE) CloseHandle(held);
+		CHECK(!path_exists(jou) && read_file(wtb, &text) && text == "games");
+	}
+	a->script_dir_ = dir;
+	for (auto failure : {"!@save ok=0\n", "!FATAL ERROR: failed\n"}) {
+		for (auto command : {"edax book save", "edax book save \"out.txt\""}) {
+			a->script_.push_back({1, "log after_error"});
+			CHECK(a->script_command(command, 1, &err));
+			if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_.front().from, "partial"));
+			feed(*a, failure);
+			a->learning_ended();
+			pump_app(*a);
+			CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"after_error"));
+			CHECK(logged(*a, lang::t("script.stopped")));
+			CHECK(read_file(out, &text) && text == "old_export\n");
+			a->log_.clear();
+		}
+	}
+	// the tool engine: the file written is whole by its size, but the engine said it failed
+	for (const char *failure : {"ERROR: base.c : base_save : 1 :", "FATAL ERROR: base.c : base_save : 1 :", "@save ok=0 file=x"}) {
+		a->script_.push_back({1, "log after_tool_error"});
+		CHECK(a->script_command("tool base unique in.txt \"my out.txt\"", 1, &err));
+		CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1);
+		if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_.front().from, "partial"));
+		a->tool_line(failure);
+		a->tool_ended(false);
+		pump_app(*a);
+		CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"after_tool_error"));
+		CHECK(read_file(spaced_out, &text) && text == "old_conv\n");
+	}
+	// a job that ends without the file it had to write
+	a->script_.push_back({1, "log after_missing"});
+	CHECK(a->script_command("edax book extract \"out.txt\"", 1, &err));
+	a->learning_ended();
+	pump_app(*a);
+	CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"after_missing"));
+	CHECK(read_file(out, &text) && text == "old_export\n");
+	// book reduce: counted, then run as a learning
+	a->script_.push_back({1, "log after_reduce"});
+	CHECK(a->script_command("book reduce 2 4", 1, &err));
+	feed(*a, "!@end id=" + std::to_string(a->reduce_.id) + " kept=6 removed=1541 positions=1547 ms=0\n");
+	pump_app(*a);
+	CHECK(a->learning_ && a->script_wait_ == App::ScriptWait::Reduce);
+	feed(*a, "!ERROR: book.c : book_reduce : 1 :\n");
+	a->learning_ended();
+	pump_app(*a);
+	CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"after_reduce"));
+
+	// 1) Incomplete book export: next script line must not run
+	a->log_.clear();
+	a->script_.clear();
+	a->script_.push_back({1, "log after_incomplete"});
+	CHECK(a->script_command("edax book export \"out.txt\"", 1, &err));
+	CHECK(a->learning_ && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_[0].from, "truncated\n"));
+	a->learning_ended();
+	pump_app(*a);
+	CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"after_incomplete"));
+
+	// 2) Complete book export whose put_in_place fails (target locked without sharing): next script line must not run
+	a->log_.clear();
+	a->script_.clear();
+	a->script_.push_back({1, "log after_locked"});
+	CHECK(a->script_command("edax book export \"out.txt\"", 1, &err));
+	CHECK(a->learning_ && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_[0].from, "ok\n% depth 10\n"));
+	HANDLE lock = CreateFileW(out.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	CHECK(lock != INVALID_HANDLE_VALUE);
+	a->learning_ended();
+	if (lock != INVALID_HANDLE_VALUE) CloseHandle(lock);
+	pump_app(*a);
+	CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"after_locked"));
+
+	// 3) Tool job whose move fails (target locked): waiting script must stop too
+	a->log_.clear();
+	a->script_.clear();
+	a->script_.push_back({1, "log after_tool_fail"});
+	CHECK(a->script_command("tool base convert in.txt \"my out.txt\"", 1, &err));
+	CHECK(a->tool_busy_ && a->moves_after_job_.size() == 1);
+	if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_[0].from, "new_conv\n"));
+	HANDLE tlock = CreateFileW(spaced_out.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+	CHECK(tlock != INVALID_HANDLE_VALUE);
+	a->tool_ended(false);
+	if (tlock != INVALID_HANDLE_VALUE) CloseHandle(tlock);
+	pump_app(*a);
+	CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"after_tool_fail"));
+
+	a->eng_[0].proc.close(0);
+	std::filesystem::remove_all(dir, ec);
+}
+
+// Which word of a command of a script is the file it writes, and how it is given: in the temporary folder, then put in
+// place, whether a file is there or not; a file written by a command that is not known here too when its name cannot be
+// given, and then none written is no failure.
+static void test_script_output_words()
+{
+	const NoShortNames no_short;
+	auto a = make_app();
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(a->temp_dir_));
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	start_engine(*a);
+	const std::wstring dir = a->temp_dir_ + L"ng out words";
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	make_dir(dir);
+	a->script_dir_ = dir;
+	const std::wstring lines = dir + L"\\my lines.txt";
+	std::wstring err;
+	std::string text;
+	const struct {
+		const char *command, *head, *tail;
+	} cases[] = {
+		{"edax book extract \"my lines.txt\"", "book extract ", ""},
+		{"edax book extract all \"my lines.txt\"", "book extract all ", ""},
+		{"edax b extract draw \"my lines.txt\"", "b extract draw ", ""},
+		{"edax book deviate2 2 4 export \"my lines.txt\" ends", "book deviate2 2 4 export ", " ends"},
+		{"edax base convert in.txt \"my lines.txt\"", "base convert in.txt ", ""},
+		{"edax save \"my lines.txt\"", "save ", ""},
+	};
+	for (const auto &x : cases) {
+		for (const bool there : {false, true}) {
+			const bool known = std::string_view(x.head) != "save ";
+			if (there && !known) continue;  // (a file there of a command not known: read)
+			if (there) CHECK(write_file(lines, "old"));
+			else delete_file(lines);
+			CHECK(a->script_command(x.command, 1, &err));
+			CHECK(a->learning_ && a->learn_cmd_.starts_with(x.head) && a->learn_cmd_.ends_with(x.tail));
+			CHECK(a->learn_cmd_.find("my lines") == std::string::npos && a->moves_after_job_.size() == 1);
+			if (!a->moves_after_job_.empty()) {
+				CHECK(a->moves_after_job_[0].to == lines && a->moves_after_job_[0].optional == !known);
+				CHECK(write_file(a->moves_after_job_[0].from, "new"));
+			}
+			a->learning_ended();
+			CHECK(a->moves_after_job_.empty() && read_file(lines, &text) && text == "new");
+		}
+	}
+	// nothing written by a command that may not write: the script goes on
+	delete_file(lines);
+	a->log_.clear();
+	a->script_.push_back({1, "log after_none"});
+	CHECK(a->script_command("edax save \"my lines.txt\"", 1, &err));
+	a->learning_ended();
+	pump_app(*a);
+	CHECK(logged(*a, L"after_none") && !logged(*a, lang::f("log.file_not_replaced", {lines})) && !path_exists(lines));
+	// a file to read that is not there, in a place that cannot be given: refused, and nothing is left waiting
+	int boxes = 0;
+	a->message_hook_ = [&](const std::wstring &, UINT) {
+		++boxes;
+		return IDOK;
+	};
+	CHECK(!a->script_command("tool base convert \"my lines.txt\" \"my out.txt\"", 1, &err) && !a->tool_busy_);
+	CHECK(boxes == 0);  // (a box would stop a script that nobody watches)
+	CHECK(a->moves_after_job_.empty() && a->active_writes_.empty() && a->reads_after_job_.empty());
+	// "Save the book as": as "book save" of a script
+	const std::wstring copy = a->temp_dir_ + L"ng-book-copy.dat";
+	a->pick_save_hook_ = [&](const std::wstring &) { return copy; };
+	App::JobFiles files;
+	std::string command;
+	std::wstring warning;
+	CHECK(a->book_job(cmd::BookSaveAs, &command, &warning, &files));
+	CHECK(command == "book save " + narrow(copy) && files.moves.empty());
+	a->eng_[0].proc.close(0);
+	std::filesystem::remove_all(dir, ec);
+}
+
+// Item 7: if WM_FRAME is lost while learning lines wait for the screen, watch_engines() recovers and drains the
+// pending lines so learning completion is recognized.
+static void test_watch_recovers_lost_wm_frame()
+{
+	auto a = make_app();
+	DestroyWindow(a->hwnd_);
+	a->hwnd_ = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 600, 400, nullptr, nullptr, nullptr, nullptr);
+	CHECK(a->gfx_.init(a->hwnd_));
+	a->gfx_.resize();
+	a->layout();
+	a->paint();
+	start_engine(*a);
+	a->learning_ = true;
+	a->learn_cmd_ = "book correct";
+	a->learn_end_id_ = 79;
+	int sent = 0;
+	const ULONGLONG end = GetTickCount64() + 10000;
+	while (!a->lines_wait_ && GetTickCount64() < end) {
+		a->eng_[0].proc.send("!Correcting solved positions..." + std::to_string(++sent) + "\n");
+		MSG m{};
+		while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) a->on_engine(m.wParam, m.lParam);
+	}
+	CHECK(a->lines_wait_ && a->log_frame_waits_);
+	// wait for WM_FRAME, then discard it without calling frame_came() to simulate a lost WM_FRAME notification
+	MSG fm{};
+	bool got_frame = false;
+	for (const ULONGLONG wait_end = GetTickCount64() + 3000; !got_frame && GetTickCount64() < wait_end; Sleep(1))
+		got_frame = PeekMessageW(&fm, a->hwnd_, WM_FRAME, WM_FRAME, PM_REMOVE) != 0;
+	CHECK(got_frame);
+	while (PeekMessageW(&fm, a->hwnd_, WM_FRAME, WM_FRAME, PM_REMOVE)) {}
+
+	// now send the learning end marker; because lines_ is non-empty, read_loop will not post another WM_ENGINE
+	a->eng_[0].proc.send("!echo: \"M79\" is not on or off; ignored\n");
+	Sleep(80);
+	for (MSG m{}; PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE);) a->on_engine(m.wParam, m.lParam);
+	CHECK(a->lines_wait_ && a->learning_);
+
+	// watch_engines() must recover and drain the waiting lines without any WM_FRAME ever being delivered
+	for (const ULONGLONG recover_end = GetTickCount64() + 5000; a->learning_ && GetTickCount64() < recover_end; Sleep(10)) {
+		while (PeekMessageW(&fm, a->hwnd_, WM_FRAME, WM_FRAME, PM_REMOVE)) {}
+		a->watch_engines();
+		for (MSG m{}; PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE);) a->on_engine(m.wParam, m.lParam);
+	}
+	CHECK(!a->lines_wait_ && !a->learning_);
+
+	a->eng_[0].proc.close(0);
+	DestroyWindow(a->hwnd_);
+}
+
+// Item 8: keep_hash_ defaults to on, ignores legacy keep_hash=0, respects keep_tables=0, saves menu toggles to
+// keep_tables, and sends "keep-hash on" to the play engine.
+static void test_keep_hash_default_and_config()
+{
+	CHECK(App().keep_hash_ == true);
+	auto a = make_app();
+	auto load_ini = [&](const char *text) {
+		CHECK(write_file(a->ini_path_, text));
+		a->load_config();
+	};
+	// 1) legacy config.ini with only keep_hash=0 -> on
+	a->keep_hash_ = false;
+	load_ini("[play]\r\nkeep_hash=0\r\n");
+	CHECK(a->keep_hash_ == true);
+
+	// 2) keep_tables=0 -> off
+	load_ini("[play]\r\nkeep_tables=0\r\n");
+	CHECK(a->keep_hash_ == false);
+
+	// 3) menu toggle off -> save -> reload keeps off; toggle on -> save -> reload keeps on
+	load_ini("[play]\r\n");
+	CHECK(a->keep_hash_ == true);
+	a->on_command(cmd::PlayKeepHash);
+	CHECK(a->keep_hash_ == false);
+	CHECK(a->save_config());
+	{
+		Ini check;
+		check.load(a->ini_path_);
+		CHECK(check.get("play", "keep_tables") == "0");
+	}
+	a->keep_hash_ = true;
+	a->load_config();
+	CHECK(a->keep_hash_ == false);
+
+	a->on_command(cmd::PlayKeepHash);
+	CHECK(a->keep_hash_ == true);
+	CHECK(a->save_config());
+	{
+		Ini check;
+		check.load(a->ini_path_);
+		CHECK(check.get("play", "keep_tables") == "1");
+	}
+	DeleteFileW(a->ini_path_.c_str());
+
+	// 4) play engine receives "keep-hash on" when keep_hash_ is on (and not when off)
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(a->temp_dir_));
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	const std::wstring rec = a->temp_dir_ + L"ng-play-stdin.txt";
+	struct ClearEnv {
+		~ClearEnv() { SetEnvironmentVariableW(L"NG_TEST_RECORD_STDIN", nullptr); }
+	} clear_env;
+	SetEnvironmentVariableW(L"NG_TEST_RECORD_STDIN", rec.c_str());
+	delete_file(rec);
+	a->keep_hash_ = true;
+	CHECK(a->start_play_engine());
+	a->eng_[3].proc.close(2000);
+	a->eng_[3].alive = false;
+	std::string sent;
+	CHECK(read_file(rec, &sent) && sent.find("keep-hash on\n") != std::string::npos);
+
+	delete_file(rec);
+	a->keep_hash_ = false;
+	CHECK(a->start_play_engine());
+	a->eng_[3].proc.close(2000);
+	a->eng_[3].alive = false;
+	CHECK(read_file(rec, &sent) && sent.find("keep-hash on") == std::string::npos);
+
+	delete_file(rec);
+	lang::load(src_dir, "ja");
 }
 
 int main(int argc, char **argv)
@@ -4566,6 +5421,19 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	if (argc > 1 && std::string(argv[1]) == "-q") {
+		wchar_t rec[MAX_PATH * 4] = L"";
+		if (GetEnvironmentVariableW(L"NG_TEST_RECORD_STDIN", rec, static_cast<DWORD>(std::size(rec))) > 0) {
+			FILE *f = _wfsopen(rec, L"wb", _SH_DENYNO);
+			for (std::string s; std::getline(std::cin, s);) {
+				if (f) {
+					std::fputs((s + "\n").c_str(), f);
+					std::fflush(f);
+				}
+				if (s == "quit") break;
+			}
+			if (f) std::fclose(f);
+			return 0;
+		}
 		// started with the options the GUI gives a real engine: as Edax without its eval file, it says so (without ending
 		// the line) and ends
 		std::fputs("Cannot open the eval file", stderr);
@@ -4685,6 +5553,8 @@ int main(int argc, char **argv)
 	test_learn_queue();
 	std::printf("%s\n", "test_learn_options");
 	test_learn_options();
+	std::printf("%s\n", "test_expand_tasks_empty");
+	test_expand_tasks_empty();
 	std::printf("%s\n", "test_learn_options_later");
 	test_learn_options_later();
 	std::printf("%s\n", "test_learn_options_emptied");
@@ -4740,6 +5610,24 @@ int main(int argc, char **argv)
 	test_read_temp_cleanup();
 	std::printf("%s\n", "test_script_book_export_replace");
 	test_script_book_export_replace();
+	std::printf("%s\n", "test_continue_learn_temp_read");
+	test_continue_learn_temp_read();
+	std::printf("%s\n", "test_write_rewrite_discard_on_fail");
+	test_write_rewrite_discard_on_fail();
+	std::printf("%s\n", "test_wthor_jou_concurrent_write");
+	test_wthor_jou_concurrent_write();
+	std::printf("%s\n", "test_edax_refused_during_load_wait");
+	test_edax_refused_during_load_wait();
+	std::printf("%s\n", "test_temp_dir_unique_and_cleanup");
+	test_temp_dir_unique_and_cleanup();
+	std::printf("%s\n", "test_script_stops_on_move_failure");
+	test_script_stops_on_move_failure();
+	std::printf("%s\n", "test_script_output_words");
+	test_script_output_words();
+	std::printf("%s\n", "test_watch_recovers_lost_wm_frame");
+	test_watch_recovers_lost_wm_frame();
+	std::printf("%s\n", "test_keep_hash_default_and_config");
+	test_keep_hash_default_and_config();
 	std::printf("%s\n", "test_hits_next_prev");
 	test_hits_next_prev();
 	std::printf("%s\n", "test_requests_wait_for_book");

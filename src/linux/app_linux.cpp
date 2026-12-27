@@ -407,7 +407,7 @@ std::wstring run_chooser(GtkWidget *d)
 
 int App::run(HINSTANCE, int)
 {
-	prepare();
+	if (!prepare()) return 1;
 
 	g_lw = LinuxWindow{};
 	g_lw.app = this;
@@ -486,8 +486,7 @@ int App::run(HINSTANCE, int)
 	gtk_main();
 
 	// the temporary folder of this run (empty books, files given to the engines)
-	std::error_code ec;
-	std::filesystem::remove_all(narrow(temp_dir_), ec);
+	cleanup_temp_dir();
 	hwnd_ = nullptr;
 	record_edit_ = nullptr;
 	set_linux_window(nullptr);

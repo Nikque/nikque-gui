@@ -131,7 +131,7 @@ GUI は MIT ライセンスです。エンジン（Edax nikque・Heath）は GPL
 - 対局：人どうし（自由打ち）・人が黒・人が白・コンピューターどうし（続けて打つ対局の数）。コンピューターは
   book を読まない「対局用エンジン」で考えるので、その間も盤の解析は続きます。待ったは人の番まで戻ります。
   コンピューターの Lv、持ち時間（分。時間があるときは残りの時間で 1 手の時間を決め、切れた側の負け）、
-  相手の番にも考える、置換表を手ごとに残す（newedax.14 から）、終局したときの動作（しおりを挟む・
+  相手の番にも考える、置換表を手ごとに残す（newedax.14 から、既定でオン）、終局したときの動作（しおりを挟む・
   棋譜リストに追加）。上の帯に対局の種類と残りの時間。評価値は H で隠せます。
 - 序盤の打ち方：book を使わない・book の最善の手・book から幅をもって選ぶ（最善からの石損の幅と、
   book を使う手数）。book の手は Edax と同じく、局面のリンクと leaf から選びます。
@@ -215,7 +215,7 @@ book deviate ... export など）は、終わるまで次の行を待ちます�
 [analysis] level（0〜60）・threads（0 は全部）・hash（ハッシュ表のビット数、0 はエンジンのまま）・umi・x・y・base・stages・
            precision（1 で精度を計算する）・backward・forward（棋譜の局面を裏で読む順）・compare
 [play] level・opening（search|best|wide）・width・until・clock・ponder・
-       keep_hash（1 で置換表を手ごとに残す。newedax.14 から）・end_keep・end_list
+       keep_tables（0 で置換表を手ごとに残さない。newedax.14 から）・end_keep・end_list
 [view] design・effects・language・numbers・opening_marks（0 で定石の手順のマークを出さない）・
        record_box（0 で棋譜の欄を出さない）・upper_moves（1 で棋譜を大文字で出力）・
        graph_end（0 でグラフに読み切りの範囲を出さない）・
@@ -364,7 +364,7 @@ The GUI is under the MIT License. The engines (Edax nikque, Heath) are GPL and r
 - Games: two people (free), you as black, you as white, the computer on both sides (a number of games). The
   computer thinks on a "play engine" without the book, so the analysis of the board goes on. Take back goes to
   your turn. The computer's Lv, the time (minutes; the time of a move comes from the time left, and the side
-  whose time runs out loses), thinking on your turn, keeping the hash table from move to move (since newedax.14),
+  whose time runs out loses), thinking on your turn, keeping the hash table from move to move (since newedax.14, on by default),
   what to do at the end (bookmark the game, add it to the list).
   The top bar shows the kind of game and the time left. H hides the values.
 - Opening moves: no book, the best book move, a book move drawn within a width (the loss from the best, and

@@ -32,7 +32,7 @@ The top bar shows the kind of game and, with a time control, the time left.
 - Keep the hash table from move to move (Heath keep-hash): the play engine reuses what it found for one move in the next move.
   - What it found during the person's turn also helps its later moves.
   - It needs Heath (formerly newedax) v4.5.5-newedax.14 or later. The nikque Edax does not have it.
-  - Off by default.
+  - On by default.
 - At the end of a game…: keep the game (bookmark it), add it to the game list.
 
 ## Opening moves

@@ -30,6 +30,8 @@ std::optional<std::wstring> short_form(const std::wstring &path)
 
 }  // namespace
 
+bool short_names = true;
+
 std::optional<std::string> to_codepage(const std::wstring &w, unsigned code_page, WideToMulti convert)
 {
 	if (!convert) convert = WideCharToMultiByte;
@@ -116,6 +118,7 @@ std::optional<std::string> engine_path(const std::wstring &path, bool exists)
 		return acp(w);
 	};
 	if (auto s = plain(path)) return s;
+	if (!short_names) return std::nullopt;
 	if (exists) {
 		const auto whole = short_form(path);
 		return whole ? plain(*whole) : std::nullopt;

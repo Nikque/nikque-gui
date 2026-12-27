@@ -31,7 +31,7 @@ LRESULT CALLBACK wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 int App::run(HINSTANCE inst, int show)
 {
 	inst_ = inst;
-	prepare();
+	if (!prepare()) return 1;
 
 	WNDCLASSEXW wc{sizeof wc};
 	wc.style = CS_DBLCLKS;
@@ -217,8 +217,7 @@ LRESULT App::proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 		return 0;
 	case WM_DESTROY: {
 		// the temporary folder of this run (empty books, files given to the engines)
-		std::error_code ec;
-		std::filesystem::remove_all(temp_dir_, ec);
+		cleanup_temp_dir();
 		PostQuitMessage(0);
 		return 0;
 	}

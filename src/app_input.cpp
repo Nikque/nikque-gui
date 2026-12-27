@@ -612,7 +612,7 @@ void App::on_command(int id)
 		return;
 	}
 	if (id == cmd::QueueStart) {
-		if (learn_queue_.empty() || learning_) return;
+		if (learn_queue_.empty() || learning_ || load_wait_.end_id) return;
 		if (!eng_[0].alive) {  // (as the learning commands: before asking)
 			set_status(lang::t("learn.no_engine"));
 			return;

@@ -67,18 +67,64 @@ bool learn_value_ok(const std::string &v)
 	return v.find_first_not_of("0123456789") == std::string::npos && v.size() <= 9;
 }
 
-// the settings of book learning that config.ini gives a value (sent to the engine): a bit for each, in the order above
-unsigned learn_options_with_value(const Ini &ini)
+// a name of a setting as the engines read it in their settings files: ' ', '_' and '-' are the same, in any case, with or
+// without "set" before it
+std::string setting_name(std::string_view s)
 {
-	unsigned bits = 0;
-	for (size_t k = 0; k < std::size(kLearnOptions); ++k) {
-		const std::string v = ini.get("learn_options", kLearnOptions[k].key);
-		if (!v.empty() && learn_value_ok(v)) bits |= 1u << k;
+	std::string out;
+	for (const char ch : lower(std::string(s))) {
+		const char c = ch == ' ' || ch == '\t' || ch == '_' ? '-' : ch;
+		if (c != '-' || (!out.empty() && out.back() != '-')) out += c;
 	}
-	return bits;
+	while (out.ends_with('-')) out.pop_back();
+	return out.starts_with("set-") ? out.substr(4) : out;
 }
 
 }  // namespace
+
+// Whether the engine is given a setting by its own files: config.ini next to its program, edax.ini in the folder it runs
+// in ("name = value" or "name value", '#' starts a note).
+bool App::engine_has_setting(std::string_view key) const
+{
+	const std::wstring exe = engine_exe();
+	const size_t slash = exe.find_last_of(L"\\/");
+	std::vector<std::wstring> files{path_join(engine_dir(), L"edax.ini")};
+	if (slash != std::wstring::npos) files.push_back(path_join(exe.substr(0, slash), L"config.ini"));
+	for (const std::wstring &file : files) {
+		std::string all;
+		if (!read_file(file, &all)) continue;
+		if (all.starts_with("\xEF\xBB\xBF")) all.erase(0, 3);
+		for (size_t at = 0; at < all.size();) {
+			const size_t end = std::min(all.find('\n', at), all.size());
+			std::string line = trim(std::string_view(all).substr(at, end - at));
+			at = end + 1;
+			line = trim(line.substr(0, line.find('#')));
+			const size_t eq = line.find('=');
+			const size_t cut = eq != std::string::npos ? eq : line.find_last_of(" \t");
+			if (cut == std::string::npos || trim(line.substr(cut + 1)).empty()) continue;
+			if (setting_name(line.substr(0, cut)) == key) return true;
+		}
+	}
+	return false;
+}
+
+// The value of a setting of book learning to send to the engine ("": none, the engine keeps its own).
+std::string App::learn_option_value(const std::string &key) const
+{
+	const std::string v = ini_.get("learn_options", key);
+	if (!v.empty() && learn_value_ok(v)) return v;
+	// (an engine told nothing expands one leaf after the other, with all the threads on it)
+	return key == "book-expand-tasks" && !engine_has_setting(key) ? "auto" : "";
+}
+
+// the settings of book learning with a value to send: a bit for each, in the order of the window
+unsigned App::learn_options_with_value() const
+{
+	unsigned bits = 0;
+	for (size_t k = 0; k < std::size(kLearnOptions); ++k)
+		if (!learn_option_value(kLearnOptions[k].key).empty()) bits |= 1u << k;
+	return bits;
+}
 
 void App::open_range_settings()
 {
@@ -211,15 +257,15 @@ std::string App::learn_options_commands() const
 {
 	std::string out;
 	for (const auto &o : kLearnOptions) {
-		const std::string v = ini_.get("learn_options", o.key);
-		if (!v.empty() && learn_value_ok(v)) out += std::string(o.key) + " " + v + "\n";
+		const std::string v = learn_option_value(o.key);
+		if (!v.empty()) out += std::string(o.key) + " " + v + "\n";
 	}
 	return out;
 }
 
 void App::send_learn_options()
 {
-	learn_options_sent_ |= learn_options_with_value(ini_);
+	learn_options_sent_ |= learn_options_with_value();
 	send(0, learn_options_commands());
 }
 
@@ -257,8 +303,8 @@ void App::apply_learn_options(const std::vector<std::wstring> &texts)
 	}
 	// a setting emptied (the engine's own) cannot be sent: the engine reads no option without a value and has no word for
 	// its own setting, so the value sent before stays in it until it starts again
-	const unsigned emptied = learn_options_sent_ & ~learn_options_with_value(ini_);
-	if (learning_) {
+	const unsigned emptied = learn_options_sent_ & ~learn_options_with_value();
+	if (learning_ || load_wait_.end_id) {
 		learn_options_waiting_ = true;
 		log(t("learnopt.after_learning"));
 	} else {
@@ -328,7 +374,7 @@ void App::export_deviate()
 
 bool App::start_deviate_export(const std::string &base, int x, int y, const std::string &which, const std::wstring &file)
 {
-	if (!eng_[0].alive || learning_ || !eng_[0].exports) return false;  // (an engine without it would expand the book)
+	if (!eng_[0].alive || learning_ || load_wait_.end_id || !eng_[0].exports) return false;  // (an engine without it would expand the book)
 	JobFiles files;
 	auto p = engine_path_or_say(file, FileUse::Write, 0, &files);  // (a name the engine cannot open goes through the temporary folder)
 	if (!p) return false;
@@ -366,7 +412,7 @@ void App::export_best()
 
 bool App::start_best_export(int loss, int depth, const std::string &solved, const std::string &which, const std::wstring &file)
 {
-	if (!eng_[0].alive || learning_) return false;  // (an engine that learns would read it only when the learning has ended)
+	if (!eng_[0].alive || learning_ || load_wait_.end_id) return false;  // (an engine that learns would read it only when the learning has ended)
 	// the engine opens the file with the code page of the system
 	const auto name = acp(file);
 	if (!name) {

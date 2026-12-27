@@ -137,7 +137,7 @@ void App::estimate_line()
 	findline_target_ = target;
 	findline_sym_ = 0;
 	findline_found_ = false;
-	if (eng_[0].alive && !learning_ && use_book_) {
+	if (eng_[0].alive && !learning_ && !load_wait_.end_id && use_book_) {
 		send_findline();
 		return;
 	}

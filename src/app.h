@@ -7,6 +7,7 @@
 #include <chrono>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <set>
@@ -395,7 +396,7 @@ public:
 	int run(HINSTANCE inst, int show);
 	// the shared parts of run(): before the window is made (the folders, config.ini), and after it is shown (the
 	// engines, the startup script)
-	void prepare();
+	bool prepare();
 	void started();
 	// the timers of the window (kTimer...): `id` comes to the window every `ms`
 	void set_timer(UINT_PTR id, UINT ms);
@@ -415,6 +416,7 @@ public:
 	HWND hwnd_ = nullptr;
 	HINSTANCE inst_ = nullptr;
 	std::wstring exe_dir_, ini_path_, temp_dir_;
+	FileLock temp_lock_;  // held on temp_dir_\.lock while running so other windows never delete it
 	Ini ini_;
 	KeyMap keys_;
 	Gfx gfx_;
@@ -509,6 +511,60 @@ public:
 	std::vector<int> fixed_;
 	Position fixed_start_{};
 	bool fixed_on_ = false;
+	// files prepared in the temporary folder before a job starts: bound to the job when it starts (commit_job_files),
+	// else cancelled (only its own) when the preparation ends without starting the job
+	struct PendingMove {
+		std::wstring from, to;
+		int role;
+		bool replace = false;  // FileUse::Replace
+		bool failed = false;   // the job said an error
+		bool book_text = false;  // export format ends with a depth record
+		bool optional = false;  // a name not there, given to a command that may not write it: none written is no failure
+		std::wstring also_from, also_to;  // moved first, with it (the players of a WThor file)
+		std::wstring temp_dir;  // folder in temp_dir_ made for this file
+		int job = 0;  // 0: unbound (direct tests), else tool_end_id_ / learn_end_id_ of the job that owns it
+		std::unique_ptr<FileLock> players_lock;
+	};
+	struct TempRead {
+		std::vector<std::wstring> files;  // temporary copies (the file itself, and WTHOR.JOU / WTHOR.TRN for .wtb)
+		std::wstring temp_dir;            // folder in temp_dir_ made for this file (empty when none)
+		std::wstring source;              // original file path (for recreating temp copies when continuing learning)
+		std::string engine_name;          // temp path passed to the engine in the command
+		int role = 0;
+		int job = 0;  // 0: unbound (direct tests), else tool_end_id_ / learn_end_id_ / load_wait_.end_id
+	};
+	struct ActiveWrite {
+		std::wstring path;  // destination file (or sibling WTHOR.JOU) reserved while a job writes to it
+		int role = 0;
+		int job = 0;
+	};
+	struct JobFiles {
+		std::vector<PendingMove> moves;
+		std::vector<TempRead> reads;  // read-only copies: deleted on cancel or after the job ends
+		std::vector<std::wstring> writes;  // destination paths reserved once committed
+		JobFiles() = default;
+		JobFiles(const JobFiles &) = delete;
+		JobFiles &operator=(const JobFiles &) = delete;
+		JobFiles(JobFiles &&other) noexcept = default;
+		JobFiles &operator=(JobFiles &&other) noexcept
+		{
+			if (this != &other) {
+				cancel();
+				moves = std::move(other.moves);
+				reads = std::move(other.reads);
+				writes = std::move(other.writes);
+			}
+			return *this;
+		}
+		~JobFiles() { cancel(); }
+		void cancel();
+		void release()
+		{
+			moves.clear();
+			reads.clear();
+			writes.clear();
+		}
+	};
 	// book learning on the main engine
 	bool learning_ = false;
 	int learn_end_id_ = 0;
@@ -521,6 +577,7 @@ public:
 		std::wstring file;
 		std::string command;     // the learning to go on with (empty: the file is only loaded)
 		std::string started;     // last_started of the learning, kept as it was
+		JobFiles resume_files;   // recreated read-only temp copies for `command`, committed when learning starts
 	} load_wait_;
 	void load_answered(bool ended);  // the marker after "book load" came (or the engine ended): the learning, or why not
 	std::wstring load_box_;          // the text of the box of kTimerLoadBox
@@ -718,6 +775,8 @@ public:
 	int font_px_ = 0;          // text size at 96 DPI (config.ini [view] font; 0: by the window height)
 
 	// ---- app.cpp
+	bool init_temp_dir(bool (*create)(const std::wstring &) = make_dir);
+	void cleanup_temp_dir();
 	void load_config();
 	bool save_config();  // false: config.ini could not be written (the log says so)
 	// a name of a file or a folder in config.ini: as it is with a drive ("D:...") or "\\" at its start, else in the
@@ -822,10 +881,11 @@ public:
 	// the texts of the window of the learning settings, in the order of the window: kept in config.ini, then sent
 	void apply_learn_options(const std::vector<std::wstring> &texts);
 	std::string learn_options_commands() const;
+	std::string learn_option_value(const std::string &key) const;  // the value sent to the engine (empty: none)
+	unsigned learn_options_with_value() const;
+	bool engine_has_setting(std::string_view key) const;  // the settings files of the engine give it a value
 	void send_learn_options();  // learn_options_commands() to the main engine (kept in learn_options_sent_)
 	// app_learn.cpp
-	struct PendingMove;
-	struct JobFiles;
 	std::wstring book_file() const;
 	std::wstring saved_base() const;  // the book name the engine names its files saved on the way after (".store", ...)
 	void learn_command(int id);
@@ -897,60 +957,23 @@ public:
 	std::wstring pick_save(const wchar_t *filter, const wchar_t *ext, const std::wstring &name, const std::wstring &title = {});
 	// a name for the engine (role 0 main, 2 tools); a name the engine cannot take goes through the temporary
 	// folder: a file read is copied there, a file written is moved to its place when the job ends
-	// (Replace: a file the job writes whole, always written in the temporary folder and put in the place of the file
-	// only when the job has ended well)
-	enum class FileUse { Read, Write, Rewrite, Replace };
+	// (Write, Rewrite, Replace: always written in the temporary folder, and put in the place of the file only when the
+	// job has ended well; Rewrite starts from a copy of the file, Replace from no file. Direct: a file the engine itself
+	// writes under another name and renames when it is whole, as a book saved, which may be larger than the drive of the
+	// temporary folder: given as it is when the engine can open the name, else as Write)
+	enum class FileUse { Read, Write, Rewrite, Replace, Direct };
 	std::optional<std::string> engine_path_or_say(const std::wstring &path, FileUse use, int role, JobFiles *staged = nullptr);
 	std::optional<std::string> replace_path_or_say(const std::wstring &path, int role, JobFiles *staged = nullptr);
-	// `ended_well`: the job ended by its end (not stopped, the engine not lost); `job`: 0 for unbound tests, else end_id
-	void finish_moves(int role, bool ended_well = true, int job = 0);
+	// `ended_well`: the job ended by its end (not stopped, the engine not lost); `job`: 0 for unbound tests, else end_id.
+	// Returns false if any pending output file was discarded or could not be moved into place.
+	bool finish_moves(int role, bool ended_well = true, int job = 0);
 	void cleanup_read_temps(int role);  // removes remaining read-only copies for `role` after its engine has ended
 	void commit_job_files(int role, int job, JobFiles &files);
-	void job_error(int role);  // the job said an error: the files it replaces stay as they are
-	struct PendingMove {
-		std::wstring from, to;
-		int role;
-		bool replace = false;  // FileUse::Replace
-		bool failed = false;   // the job said an error
-		bool book_text = false;  // export format ends with a depth record
-		std::wstring also_from, also_to;  // moved first, with it (the players of a WThor file)
-		std::wstring temp_dir;  // folder in temp_dir_ made for this file
-		int job = 0;  // 0: unbound (direct tests), else tool_end_id_ / learn_end_id_ of the job that owns it
-	};
-	struct TempRead {
-		std::vector<std::wstring> files;  // temporary copies (the file itself, and WTHOR.JOU / WTHOR.TRN for .wtb)
-		std::wstring temp_dir;            // folder in temp_dir_ made for this file (empty when none)
-		int role = 0;
-		int job = 0;  // 0: unbound (direct tests), else tool_end_id_ / learn_end_id_ / load_wait_.end_id
-	};
-	// files prepared in the temporary folder before a job starts: bound to the job when it starts (commit_job_files),
-	// else cancelled (only its own) when the preparation ends without starting the job
-	struct JobFiles {
-		std::vector<PendingMove> moves;
-		std::vector<TempRead> reads;  // read-only copies: deleted on cancel or after the job ends
-		JobFiles() = default;
-		JobFiles(const JobFiles &) = delete;
-		JobFiles &operator=(const JobFiles &) = delete;
-		JobFiles(JobFiles &&other) noexcept = default;
-		JobFiles &operator=(JobFiles &&other) noexcept
-		{
-			if (this != &other) {
-				cancel();
-				moves = std::move(other.moves);
-				reads = std::move(other.reads);
-			}
-			return *this;
-		}
-		~JobFiles() { cancel(); }
-		void cancel();
-		void release()
-		{
-			moves.clear();
-			reads.clear();
-		}
-	};
+	int write_conflict_role(const std::vector<std::wstring> &targets) const;
+	void job_error(int role);  // the job said an error: the files it writes/replaces stay as they are
 	std::vector<PendingMove> moves_after_job_;
 	std::vector<TempRead> reads_after_job_;
+	std::vector<ActiveWrite> active_writes_;
 	int temp_files_ = 0;
 	void open_log();
 	bool save_log(const std::wstring &path) const;
@@ -1038,6 +1061,7 @@ public:
 	void pump_script();
 	void script_look();      // after the lines of an engine: when all that was asked has come, the script goes on at once
 	void schedule_script();  // pump_script later, from the message loop (never inside the reading of an engine's answers)
+	void stop_waiting_script(ScriptWait kind);  // stops a script waiting for `kind` when that job failed (said in the log)
 	bool script_command(const std::string &line, int depth, std::wstring *error);
 	bool script_waiting() const;
 	bool script_condition() const;  // what the script waits for has not come (its time not looked at)
