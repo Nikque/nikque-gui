@@ -5,15 +5,15 @@ param(
 	[Parameter(Mandatory)] [string]$NewedaxZip,   # edax-4.5.5-newedax.<n>-64.zip
 	# what the releases say (gh release view <tag> --json assets: the digest and the size; git ls-remote: the commit of the
 	# tag; the sizes of bin\data\eval.dat and, for Heath, of the four files next to it in the ZIP)
-	[string]$NikqueName = "v4.5.5-nikque.38",
-	[string]$NikqueSha = "6010760d6b1205c6f52bf6166fb475fee2b25947782798b45f96d0371d50d303",
-	[long]$NikqueSize = 18937351,
-	[string]$NikqueCommit = "154e7c614a6f07376f0a3a9c0ad01238c695724b",
+	[string]$NikqueName = "v4.5.5-nikque.39",
+	[string]$NikqueSha = "b9387101025098370d700300e0c18728bb9072202db1b4c5bc51fb6b234d766e",
+	[long]$NikqueSize = 19013647,
+	[string]$NikqueCommit = "7ce7724fd30db6de4c9866bf2d68335d066eb89f",
 	[long]$NikqueEvalSize = 13952436,
-	[string]$NewedaxName = "v4.5.5-heath.26",
-	[string]$NewedaxSha = "e97bb90df6dc00b956e8ac80488e646fbccd8219a5dcd1c9dfe7ac0109b57275",
-	[long]$NewedaxSize = 111474230,
-	[string]$NewedaxCommit = "d12641bc313b25667cd5a7663e5f5abbb28aa1b2",
+	[string]$NewedaxName = "v4.5.5-heath.26.1",
+	[string]$NewedaxSha = "6472ee1aa52d36521514bffef6c8177a96b913f89400bdd0d733c63f988cc068",
+	[long]$NewedaxSize = 111498239,
+	[string]$NewedaxCommit = "de3e23a5d0efed31777c325566a61b87ec097b99",
 	[long]$NewedaxEvalSize = 107612578,
 	[long]$NewedaxTiltSize = 688572,
 	[long]$NewedaxNnSize = 56698316,
@@ -89,7 +89,7 @@ New-Item -ItemType Directory $Eng | Out-Null
 foreach ($k in $Engines.Keys) {
 	$en = $Engines[$k]
 	$z = Get-Item $en.Zip
-	# the ZIP is of the version named (edax-4.5.5-heath.26-64.zip for v4.5.5-heath.26): the values below are of that release
+	# the ZIP is of the version named (edax-4.5.5-heath.26.1-64.zip for v4.5.5-heath.26.1): the values below are of that release
 	$ver = $en.Tag -replace '^v', ''
 	if ($z.Name -notmatch ('^edax-' + [regex]::Escape($ver) + '(?:-\d+)?\.zip$')) { throw "$($z.Name) is not the ZIP of $($en.Tag) (give -${k}Name and the values of its release)" }
 	$h = (Get-FileHash -Algorithm SHA256 $z.FullName).Hash.ToLower()

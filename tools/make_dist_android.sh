@@ -16,19 +16,19 @@ NZIP=$(realpath "$1") EZIP=$(realpath "$2") NESRC=$(cd "$3" && pwd) NKSRC=$(cd "
 [ -d "${BOOST_DIR:-}/boost" ] || { echo "BOOST_DIR: the folder of Boost 1.92 (its headers) for newedax"; exit 1; }
 [ -x "${ANDROID_NDK:-}/ndk-build" ] || { echo "ANDROID_NDK: the folder of the NDK"; exit 1; }
 [ -f "${NG_KEYSTORE:-}" ] || { echo "NG_KEYSTORE: the keystore the release APK is signed with"; exit 1; }
-NIKQUE_TAG=v4.5.5-nikque.38
+NIKQUE_TAG=v4.5.5-nikque.39
 NIKQUE_WEIGHT_SHA=f8b2299612d9fa4414157e70e932636e33111c2602d0c2fc382a7d90ef21b792
 NIKQUE_LICENSE_SHA=0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b
-NIKQUE_COMMIT=154e7c614a6f07376f0a3a9c0ad01238c695724b
+NIKQUE_COMMIT=7ce7724fd30db6de4c9866bf2d68335d066eb89f
 NIKQUE_EVAL=13952436
-NEWEDAX_TAG=v4.5.5-heath.26
+NEWEDAX_TAG=v4.5.5-heath.26.1
 NEWEDAX_WEIGHT_SHA=32ff6adfb4f3198aa149d688ada39b7d626fe6de46b3961e65b666d5144a5eb7
 NEWEDAX_TILT_SHA=7c741f4bed8931baefc79f0ab7754e0f849700fd8891c35c78d3e66aff5abbef
 NEWEDAX_NN_SHA=7de1447886d1096616c258967f176840e5580f19bce53668b85ca3277959a5b1
 NEWEDAX_NNLO_SHA=48efd2a37e4f3631753a4577cfd7678a18dab432605d3834a771683d66c33cc5
 NEWEDAX_MPC_SHA=f1c525558412343be9769862f54f4e362b15b1a34f770b61db9aebdbe16568d3
 NEWEDAX_LICENSE_SHA=8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903
-NEWEDAX_COMMIT=d12641bc313b25667cd5a7663e5f5abbb28aa1b2
+NEWEDAX_COMMIT=de3e23a5d0efed31777c325566a61b87ec097b99
 NEWEDAX_EVAL=107612578
 # the files Heath reads next to eval.dat (eval.dat.tilt and the others), with their sizes: all needed
 NEWEDAX_MORE="tilt nn nnlo mpc"
