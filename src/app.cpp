@@ -97,6 +97,38 @@ static unsigned temp_folder_pid(std::wstring_view name, std::wstring_view prefix
 	return number(name.substr(0, dash), (std::numeric_limits<int>::max)());
 }
 
+// 一時フォルダーの中の別名も一つずつ調べる。リンク先の木には降りない。
+static void remove_temp_tree(const std::filesystem::path &p)
+{
+	namespace fs = std::filesystem;
+	std::error_code ec;
+#ifdef _WIN32
+	const auto path = p.wstring();
+	const bool link = (GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+#else
+	const auto path = widen(p.string());
+	if (narrow(path) != p.string()) return;
+	const bool link = fs::is_symlink(p, ec);
+#endif
+	if (ec || !WriteGuard::allows(path)) return;
+	if (!link && fs::is_directory(p, ec)) {
+		for (fs::directory_iterator it(p, ec), end; !ec && it != end; it.increment(ec))
+			remove_temp_tree(it->path());
+	}
+	if (!ec && WriteGuard::allows(path)) fs::remove(p, ec);
+}
+
+static bool remove_checked(const std::filesystem::path &p, std::error_code &ec)
+{
+#ifdef _WIN32
+	const auto path = p.wstring();
+#else
+	const auto path = widen(p.string());
+	if (narrow(path) != p.string()) return false;
+#endif
+	return WriteGuard::allows(path) && std::filesystem::remove(p, ec);
+}
+
 static constexpr auto temp_marker = ".nikque-gui-temp-v1";
 
 static void remove_temp_dir(const std::filesystem::path &dir, FileLock &lock)
@@ -111,13 +143,14 @@ static void remove_temp_dir(const std::filesystem::path &dir, FileLock &lock)
 		// 中身を消せなければ印と錠を残し、次の起動でやり直す。
 		for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
 			if (it->path() == marker || it->path() == key) continue;
-			fs::remove_all(it->path(), ec);
+			remove_temp_tree(it->path());
+			if (fs::exists(it->path(), ec)) { owned = false; break; }
 			if (ec) break;
 		}
-		owned = !ec && fs::remove(marker, ec);
+		owned = owned && !ec && remove_checked(marker, ec);
 	}
 	lock.close();
-	if (owned && fs::remove(key, ec)) fs::remove(dir, ec);
+	if (owned && remove_checked(key, ec)) remove_checked(dir, ec);
 }
 
 bool App::init_temp_dir(bool (*create)(const std::wstring &))
@@ -155,9 +188,9 @@ bool App::init_temp_dir(bool (*create)(const std::wstring &))
 				break;
 			}
 			temp_lock_.close();
-			fs::remove(sys_path(cand) / ".lock", ec);
+			remove_checked(sys_path(cand) / ".lock", ec);
 		}
-		fs::remove(sys_path(cand), ec);  // 印がないので空のときだけ
+		remove_checked(sys_path(cand), ec);  // 印がないので空のときだけ
 		if (++unlocked == 100) return false;
 	}
 	if (temp_dir_.empty()) return false;
@@ -267,7 +300,8 @@ std::wstring App::from_exe_dir(const std::string &name) const
 
 void App::load_config()
 {
-	ini_.load(ini_path_);
+	write_guard_.enable();
+	if (WriteGuard::allows(ini_path_)) ini_.load(ini_path_);
 	// a setting given by its name (in any case); another name gives `def`
 	auto named = [&]<typename E, size_t N>(const char *section, const char *key, const char *const (&names)[N], E def) {
 		const int k = name_index(names, lower(ini_.get(section, key, names[static_cast<int>(def)])));

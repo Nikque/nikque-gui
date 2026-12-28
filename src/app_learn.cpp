@@ -182,6 +182,12 @@ void App::start_learning_at(const std::string &command, const Position &start, c
 {
 	// (set for each command: a command that ended another way than by its end marker leaves nothing for the next one)
 	learn_keeps_book_ = keeps_book;
+	if (queued_book_conflict(command)) {
+		if (files) files->cancel();
+		log(lang::t("err.book_save_conflict"));
+		stop_waiting_script(ScriptWait::Learn);
+		return;
+	}
 	// the analyses of the main engine stop here (the engine also stops them before a command changing the book)
 	std::string out = stop_main_analyses() + line_commands(start, moves);
 	eng_[0].board.reset();
@@ -634,7 +640,8 @@ void App::next_in_queue()
 	}
 	JobFiles files;
 	std::string command;
-	if (!prepare_book_commands(learn_queue_.front().command, &command, &files)) {
+	if (!prepare_book_commands(learn_queue_.front().command, &command, &files) || queued_book_conflict(command)) {
+		files.cancel();
 		queue_running_ = false;
 		log(lang::t("err.book_save_conflict"));
 		stop_waiting_script(ScriptWait::Learn);

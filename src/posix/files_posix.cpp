@@ -38,15 +38,17 @@ bool is_full_path(std::wstring_view p) { return !p.empty() && p[0] == L'/'; }
 
 FILE *open_file(const std::wstring &path, const wchar_t *mode)
 {
+	if ((*mode != L'r' || std::wcschr(mode, L'+')) && !WriteGuard::allows(path)) return nullptr;
 	std::string m;
 	for (const wchar_t *p = mode; *p; ++p) m += static_cast<char>(*p);
 	return std::fopen(u8(path).c_str(), m.c_str());
 }
 
-bool delete_file(const std::wstring &path) { return ::unlink(u8(path).c_str()) == 0; }
+bool delete_file(const std::wstring &path) { return WriteGuard::allows(path) && ::unlink(u8(path).c_str()) == 0; }
 
 bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allowed)
 {
+	if (!WriteGuard::allows(from) || !WriteGuard::allows(to)) return false;
 	const std::string a = u8(from), b = u8(to);
 	if (::rename(a.c_str(), b.c_str()) == 0) return true;
 	if (errno != EXDEV || !copy_allowed) return false;
@@ -54,17 +56,19 @@ bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allow
 	// false when `from` cannot be taken away after: `to` then holds the copy, and `from` stays too.
 	const std::string part = b + ".part" + std::to_string(::getpid());
 	std::error_code ec;
+	if (!WriteGuard::allows(widen(part))) return false;
 	std::filesystem::copy_file(a, part, std::filesystem::copy_options::overwrite_existing, ec);
-	if (ec || ::rename(part.c_str(), b.c_str()) != 0) {
-		::unlink(part.c_str());
+	if (ec || !move_file(widen(part), to, false)) {
+		delete_file(widen(part));
 		return false;
 	}
-	return ::unlink(a.c_str()) == 0;
+	return delete_file(from);
 }
 
 bool copy_file(const std::wstring &from, const std::wstring &to)
 {
 	std::error_code ec;
+	if (!WriteGuard::allows(to)) return false;
 	std::filesystem::copy_file(u8(from), u8(to), std::filesystem::copy_options::overwrite_existing, ec);
 	return !ec;
 }
@@ -167,6 +171,7 @@ static bool same_lock_file(int fd, const std::string &name)
 bool FileLock::lock(const std::wstring &path, bool create, bool temporary)
 {
 	close();
+	if (!WriteGuard::allows(path)) return false;
 	const std::string name = u8(path);
 	const int flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW;
 	int fd = create && temporary ? lock_before_publish(name) : -1;
@@ -193,7 +198,7 @@ void FileLock::close()
 	if (fd_ >= 0) {
 		if (!path_.empty()) {
 			const auto name = u8(path_);
-			if (same_lock_file(fd_, name)) ::unlink(name.c_str());
+			if (same_lock_file(fd_, name)) delete_file(path_);
 		}
 		::close(fd_);
 	}

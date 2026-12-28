@@ -16,6 +16,7 @@ namespace ng {
 
 namespace {
 
+// 台本のファイル名を一時ファイルに置き換える。実際に送る命令は queued_book_conflict で検査する。
 struct EngineLine {
 	struct Word {
 		size_t a, b;  // cmd[a, b): the text (without its "...")
@@ -53,6 +54,7 @@ struct EngineLine {
 		if (base && (w1 == "correct" || w1 == "complete")) output = 2, how = FileUse::Rewrite;
 		else if (base && (w1 == "convert" || w1 == "append" || w1 == "unique")) output = 3, how = FileUse::Rewrite;  // (added to)
 		else if (base && (w1 == "problem" || w1 == "tofen")) output = 4;
+		else if (w0 == "s" || w0 == "save") output = 1, how = FileUse::Direct;
 		else if (w0 == "edaxify") output = 1, how = FileUse::Rewrite;
 		else if (book && w1 == "save") output = 2, how = FileUse::Direct;
 		else if (book_export) output = 2, how = FileUse::Replace;
@@ -224,12 +226,7 @@ void App::pump_script()
 	if (script_.empty() && script_wait_ == ScriptWait::None) update_menu();
 }
 
-// 予約時は検査だけを行い、送信時の設定で再検査して一時ファイルを確保する。
-bool App::queued_book_conflict(const std::string &command)
-{
-	return !prepare_book_commands(command, nullptr, nullptr);
-}
-
+// 予約時と送信時に、book 系の命令の出力先を調べ、ファイル名を読み替える。
 bool App::prepare_book_commands(const std::string &command, std::string *out, JobFiles *files)
 {
 	std::istringstream input(narrow(engine_text(command)));
@@ -264,6 +261,128 @@ bool App::prepare_book_commands(const std::string &command, std::string *out, Jo
 	}
 	if (out) *out = std::move(result);
 	return true;
+}
+
+// 送る命令の書き込み先を、エンジンと同じ読み方で全部調べる（ファイル名は読み替えた後の物）。
+bool App::queued_book_conflict(const std::string &command, int role) const
+{
+	// エンジンに届く文字列を parse_command、parse_word、parse_int と同じ順に読む。
+	// 台本用の引用符はここでは既に展開済み。通常の parse_word は引用符を外さない。
+	if (command.find_first_of("\0\v\f", 0, 3) != command.npos) return true;
+	for (size_t at = 0; at < command.size();) {
+		const auto end = std::min(command.find_first_of("\r\n", at), command.size());
+		const auto line = command.substr(at, end - at);
+		at = end + 1;
+		size_t i = 0;
+		auto skip = [&] { while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) ++i; };
+		auto word = [&] {
+			skip();
+			const size_t first = i;
+			i = std::min(line.find_first_of(" \t", i), line.size());
+			return line.substr(first, i - first);
+		};
+		auto number = [&] {
+			skip();
+			size_t j = i;
+			if (line[j] == '-' || line[j] == '+') ++j;
+			if (line[j] >= '0' && line[j] <= '9')
+				i = std::min(line.find_first_not_of("0123456789", j), line.size());
+		};
+		auto cmd = lower(word());
+		if (cmd == "set") cmd = lower(word());
+		skip();
+		if (line[i] == '=') { ++i; skip(); }
+		// 別の設定ファイル・通信規約に切り替えると、以降の出力先を検査できない。
+		auto option = cmd;
+		option.erase(0, option.find_first_not_of('-'));
+		if (option == "option-file" || (option == "o" && cmd != "o") || option == "book-file" ||
+		    cmd == "nboard" || cmd == "xboard" ||
+		    cmd == "engine-protocol" || cmd == "protocol_version") return true;
+
+		auto conflict = [&](std::string name, bool save = false, bool complete = false) {
+			if (name.empty()) return false;
+			if (name.size() >= FILENAME_MAX) return true;
+#ifndef _WIN32
+			// POSIX の parse_word は引用符も逆斜線もファイル名の一部とする。
+			if (name.find_first_of("\"\\") != name.npos) return true;
+#endif
+			if (name.front() == '"' && name.size() >= 2 && name.back() == '"') name = name.substr(1, name.size() - 2);
+			const auto file = engine_text(name);
+			if (acp(file) != name || file.empty()) return true;
+#ifdef _WIN32
+			if ((file[0] == L'\\' || file[0] == L'/') && !is_full_path(file)) return true;
+#endif
+			const auto target = is_full_path(file) ? file : path_join(engine_dir(), file);
+			if (!book_conflict(target, role != 0 || !save).empty() || engine_aux_conflict(target, false)) return true;
+			if (lower(name).ends_with(".wtb")) {
+				const auto slash = target.find_last_of(L"\\/");
+				const auto players = target.substr(0, slash + 1) + L"WTHOR.JOU";
+				if (!book_conflict(players, true).empty() || engine_aux_conflict(players, false)) return true;
+			}
+			if (!complete || target.size() < 4) return false;
+			const auto progress = target + L".completing" + target.substr(target.size() - 4);
+			return !book_conflict(progress, true).empty() || engine_aux_conflict(progress, false);
+		};
+		if (cmd == "save" || cmd == "s" || cmd == "edaxify" || option.ends_with("-log-file")) {
+			if (conflict(line.substr(i))) return true;
+		} else if (cmd == "weval") {
+			if (conflict("weval.ppm")) return true;
+		} else if (cmd == "solve" || cmd == "select-hard" || cmd == "script-to-obf") {
+			word();
+			if (conflict(word())) return true;
+		} else if (cmd == "base") {
+			const auto op = lower(word());
+			const auto input = word();
+			if (op == "correct" || op == "complete") {
+				if (conflict(input, false, op == "complete")) return true;
+			} else if (op == "convert" || op == "append" || op == "unique") {
+				if (conflict(word())) return true;
+			} else if (op == "problem" || op == "tofen") {
+				number();
+				if (conflict(word())) return true;
+			}
+		} else if (cmd == "b" || cmd == "book") {
+			const auto op = lower(word());
+			const auto base = role == 0 ? saved_base() : path_join(temp_dir_, L"nobook-tool.dat");
+			if (op != "bestlines" && op != "info" && op != "show" && op != "stats") {
+				// 実行中の主エンジンは起動引数、道具用は専用の一時名を再検査する。
+				if ((role != 0 || !eng_[0].book_arg.empty()) && !book_conflict(base, role != 0).empty()) return true;
+				if (engine_aux_conflict(base, true)) return true;
+			}
+			if (op == "bestlines") {
+				// ba_next_word は語の途中でも引用符を外す。file= が複数あればすべて調べる。
+				while (i < line.size()) {
+					skip();
+					bool quoted = false;
+					std::string field;
+					while (i < line.size() && (quoted || (line[i] != ' ' && line[i] != '\t'))) {
+						if (line[i] == '"') quoted = !quoted;
+						else field += line[i];
+						++i;
+					}
+					if (quoted || (lower(field.substr(0, 5)) == "file=" && conflict(field.substr(5)))) return true;
+				}
+			} else if (op == "save" || op == "export" || op == "extract") {
+				auto name = word();
+				if (op == "extract" && (lower(name) == "all" || lower(name) == "draw")) {
+					const auto next = word();
+					if (!next.empty()) name = next;
+				}
+				if (conflict(name, op == "save")) return true;
+			} else if (op == "deviate" || op == "deviate2" || op == "deviate3") {
+				number();
+				number();
+				if (lower(word()) == "export") {
+					skip();
+					if (line[i] == '"') {
+						++i;
+						if (conflict(line.substr(i, line.find('"', i) - i))) return true;
+					} else if (conflict(word())) return true;
+				}
+			}
+		}
+	}
+	return false;
 }
 
 bool App::script_command(const std::string &line, int depth, std::wstring *error)
@@ -469,6 +588,7 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 	}
 	if (c == "screenshot") {
 		const std::string f = rest_after(line, 1);
+		if (!f.empty() && !WriteGuard::allows(path(f))) return bad("status.write_failed");
 		screenshot(f.empty() ? std::wstring() : path(f));
 		return true;
 	}
@@ -568,9 +688,10 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		const auto output = parsed.output;
 		const auto how = parsed.how;
 		auto word = [&](size_t k) { return parsed.word(cmd, k); };
-		if (parsed.book_output && output < ws.size()) {
+		if ((parsed.book_output || how == FileUse::Direct) && output && output < ws.size()) {
 			const auto target = ws[output].quoted ? path(word(output)) : absolute(engine_dir(), word(output));
-			if (!book_conflict(target, how == FileUse::Replace).empty()) return "err.book_save_conflict";
+			// book save だけは今の book への保存を許す。
+			if (!book_conflict(target, role != 0 || how == FileUse::Replace || !parsed.book_output).empty()) return "err.book_save_conflict";
 		}
 		std::string r;
 		size_t i = 0;
@@ -592,7 +713,7 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 			if (!p) return "script.bad_file";
 			if (moves.size() > before) {
 				moves.back().book_text = parsed.book_export;
-				moves.back().optional = !writes;
+				moves.back().optional = !writes || (how == FileUse::Direct && output == 1);
 			}
 			r += *text + *p;
 			i = x.b + x.quoted;
@@ -618,7 +739,14 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		const auto command = engine_command(rest_after(line, 1));
 		if (!command) return bad("err.command_letters");
 		if (command->empty()) return bad("script.bad_word");
-		if (queued_book_conflict(*command)) return bad("err.book_save_conflict");
+		// book の書き出しの行は、ファイル名を送る時に読み替えるので prepare_book_commands で調べる。ほかの行は全部調べる。
+		if (!prepare_book_commands(*command, nullptr, nullptr)) return bad("err.book_save_conflict");
+		std::istringstream lines(*command);
+		for (std::string one; std::getline(lines, one);) {
+			EngineLine parsed;
+			parsed.parse(one);
+			if (!parsed.book_output && queued_book_conflict(one)) return bad("err.book_save_conflict");
+		}
 		j.command = *command;
 		j.start = game_.start();
 		j.moves = moves_to_cursor();
@@ -632,6 +760,10 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		JobFiles files;
 		std::string cmd;
 		if (const char *e = for_engine(rest_after(line, 1), 0, &cmd, &files)) return bad(e);
+		if (queued_book_conflict(cmd)) {
+			files.cancel();
+			return bad("err.book_save_conflict");
+		}
 		start_learning(cmd, &files);
 		wait(ScriptWait::Learn);
 		return true;

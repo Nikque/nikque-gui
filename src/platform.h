@@ -4,6 +4,9 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cwchar>
+#include <utility>
+#include <functional>
 #include <ctime>
 #include <optional>
 #include <string>
@@ -30,6 +33,18 @@ using MenuRef = void *;       // an NSMenu
 std::wstring path_join(const std::wstring &dir, std::wstring_view rel);
 // the name is a full one (a drive or "\\" on Windows, '/' on macOS)
 bool is_full_path(std::wstring_view p);
+
+// 窓の存続中は下位のファイル操作も同じ検査を通す。単独のライブラリー試験には窓がない。
+class WriteGuard {
+public:
+	explicit WriteGuard(std::function<bool(const std::wstring &)> check) : check_(std::move(check)) {}
+	void enable() { current_ = this; }
+	~WriteGuard() { if (current_ == this) current_ = nullptr; }
+	static bool allows(const std::wstring &path) { return !current_ || current_->check_(path); }
+private:
+	inline static WriteGuard *current_ = nullptr;
+	std::function<bool(const std::wstring &)> check_;
+};
 
 // a file opened with a mode of fopen ("rb", "wb", "a"; null: it cannot be opened)
 FILE *open_file(const std::wstring &path, const wchar_t *mode);

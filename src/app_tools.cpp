@@ -6,6 +6,14 @@
 #include <cwctype>
 #include <filesystem>
 #include <utility>
+#if defined(_WIN32)
+#include <aclapi.h>
+#else
+#include <cerrno>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #if defined(_WIN32)
 #include <aclapi.h>
@@ -81,7 +89,7 @@ bool has_book_command(std::string_view commands)
 
 void remove_empty_dir(const std::wstring &dir)
 {
-	if (dir.empty()) return;
+	if (dir.empty() || !WriteGuard::allows(dir)) return;
 	std::error_code ec;
 	std::filesystem::remove(dir, ec);
 }
@@ -137,22 +145,121 @@ bool prepare_wthor_players(const std::wstring &path, size_t slash, const std::ws
 
 std::wstring App::book_conflict(const std::wstring &path, bool include_own) const
 {
-	const auto other = other_kind();
-	auto matches = [&](const std::wstring &file) {
+	namespace fs = std::filesystem;
+	// 存在しない名前だけは親を解決して比較する。権限不足や壊れたリンクを新規扱いにしない。
+	auto resolve = [](const std::wstring &name, fs::path &real, bool &exists) {
+		if (name.empty() || name.find(L'\0') != name.npos) return false;
+#ifdef _WIN32
+		const size_t drive = name.starts_with(L"\\\\?\\") ? 4 : 0;
+		if (name.starts_with(L"\\\\.\\") || name.find(L':', drive + 2) != name.npos ||
+		    (name.size() > drive + 1 && name[drive + 1] == L':' &&
+		     (name.size() == drive + 2 || (name[drive + 2] != L'\\' && name[drive + 2] != L'/')))) return false;
+		const fs::path p(name);
+#else
+		const fs::path p(narrow(name));
+		if (widen(p.string()) != name) return false;
+#endif
 		std::error_code ec;
 #ifdef _WIN32
-		if (std::filesystem::equivalent(path, file, ec)) return true;
-#else
-		if (std::filesystem::equivalent(narrow(path), narrow(file), ec)) return true;
+		// 外れているドライブにはファイルが無いので、名前だけを比べる。ほかの場所への書き込み（設定の保存など）まで断らない。
+		if (name.size() > drive + 2 && name[drive + 1] == L':' && !fs::exists(name.substr(0, drive + 2) + L'\\', ec)) {
+			exists = false;
+			real = p.lexically_normal();
+			return true;
+		}
+		ec.clear();
 #endif
-		return same_target_path(path, file);
+		exists = fs::exists(p, ec);
+		if (ec) return false;
+		if (!exists) {
+			for (auto parent = p; !parent.empty(); parent = parent.parent_path()) {
+				const auto st = fs::symlink_status(parent, ec);
+				if (fs::exists(st)) {
+					if (!fs::exists(parent, ec) || ec) return false;
+					break;
+				}
+				if (parent == parent.parent_path()) {  // つながらない共有フォルダーなど、根から無い（「無い」のほかの誤りが返る機械もある）
+					real = p.lexically_normal();
+					return true;
+				}
+				if (st.type() != fs::file_type::not_found) return false;
+			}
+		}
+		real = fs::weakly_canonical(p, ec);
+		return !ec && !real.empty();
 	};
-	if (include_own && matches(book_file()))
-		return lang::f("err.other_book", {engine_name(), path});
+	const auto other = other_kind();
+	fs::path target;
+	bool present = false;
+	// 翻訳が空でも拒否を表す文字列を空にしない。
+	auto error = [&](const std::wstring &name) {
+		auto reason = lang::f("err.other_book", {name, path});
+		return reason.empty() ? std::wstring(L"err.other_book") : reason;
+	};
+	auto unknown = [&] { return error(engine_name()); };
+	if (!resolve(path, target, present)) return unknown();
+	bool failed = false;
+	auto matches = [&](const std::wstring &file) {
+		fs::path real;
+		bool exists = false;
+		if (!resolve(file, real, exists)) {
+			// 切れた共有や、先の無いリンクの下にある book は、名前だけを比べる。使っていないエンジンの設定のために、
+			// 設定の保存や一時フォルダーなど、ほかの場所への書き込みまで断らない（断ると GUI が起動しない）。
+#ifdef _WIN32
+			return same_file(path, file) || same_file(target.native(), fs::path(file).lexically_normal().native());
+#else
+			return same_file(path, file) || same_file(widen(target.native()), widen(fs::path(narrow(file)).lexically_normal().native()));
+#endif
+		}
+		if (present && exists) {
+			std::error_code ec;
+			if (fs::equivalent(target, real, ec)) return true;
+			if (ec) failed = true;
+		}
+#ifdef _WIN32
+		return same_file(target.native(), real.native());
+#else
+		return same_file(widen(target.native()), widen(real.native()));
+#endif
+	};
+	if (include_own && matches(book_file())) return error(engine_name());
 	// book_file は未指定のときだけ、旧版を含む実際のエンジンの既定名を返す。
 	if (matches(book_file(other)))
-		return lang::f("err.other_book", {lang::t(other == EngineKind::Newedax ? "engine.newedax" : "engine.nikque"), path});
-	return {};
+		return error(lang::t(other == EngineKind::Newedax ? "engine.newedax" : "engine.nikque"));
+	return failed ? unknown() : std::wstring();
+}
+
+// エンジンが出力名に付け足す名前。起動前には子の番号が決まらないので、
+// 既存の途中保存と掃除の候補を同じフォルダーで調べる。中身は開かない。
+bool App::engine_aux_conflict(const std::wstring &file, bool book) const
+{
+	namespace fs = std::filesystem;
+#ifdef _WIN32
+	const fs::path path(file);
+#else
+	const fs::path path(narrow(file));
+#endif
+	std::error_code ec;
+	const auto dir = path.parent_path();
+	if (!fs::exists(dir, ec)) return !!ec;
+	const auto name = file_name(file);
+	for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+#ifdef _WIN32
+		const auto leaf = it->path().filename().wstring();
+#else
+		const auto leaf = widen(it->path().filename().string());
+#endif
+		if (leaf.size() <= name.size() || leaf[name.size()] != L'.' || !same_file(name, leaf.substr(0, name.size()))) continue;
+		const auto suffix = lower(narrow(leaf.substr(name.size())));
+		if (suffix.starts_with(".tmp.") || suffix.starts_with(".saving.") || suffix.starts_with(".writing") ||
+		    (book && (suffix.find(".tmp.") != suffix.npos || suffix == ".store" || suffix == ".mrg" ||
+		              suffix.starts_with(".learn") || suffix.starts_with(".play") || suffix.starts_with(".dev") ||
+		              suffix.starts_with(".leaf") || suffix.starts_with(".fill") || suffix == ".gam" || suffix == ".dep" ||
+		              suffix == ".lexp" || suffix == ".err" || suffix == ".enh" || suffix == ".ext" || suffix == ".exh"))) {
+			if (!book_conflict(file.substr(0, file.size() - name.size()) + leaf, true).empty()) return true;
+		}
+	}
+	return !!ec;
 }
 
 void App::JobFiles::cancel()
@@ -198,6 +305,10 @@ int App::write_conflict_role(const std::vector<std::wstring> &targets) const
 
 std::optional<std::string> App::engine_path_or_say(const std::wstring &path, FileUse use, int role, JobFiles *staged)
 {
+	if (path.find_first_of(L"\r\n\t") != path.npos) {
+		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
+		return std::nullopt;
+	}
 	const size_t slash = path.find_last_of(L"\\/"), dot = path.find_last_of(L'.');
 	const std::wstring ext = dot != std::wstring::npos && (slash == std::wstring::npos || dot > slash) ? path.substr(dot) : L"";
 	const bool wthor = is_wthor_ext(ext);
@@ -205,6 +316,13 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 	if (use != FileUse::Read) {
 		write_targets.push_back(path);
 		if (wthor) write_targets.push_back(wthor_players_path(path, slash));
+		for (const auto &target : write_targets) {
+			// Direct の出力は、道具以外なら今の book への book save を許す。
+			if (const auto why = book_conflict(target, role != 0 || use != FileUse::Direct || target != path); !why.empty()) {
+				message(why, MB_ICONWARNING);
+				return std::nullopt;
+			}
+		}
 		if (const int conflict = write_conflict_role(write_targets); conflict >= 0) {
 			message(lang::t(conflict == 0 ? "learn.busy" : "tool.busy"), MB_ICONINFORMATION);
 			return std::nullopt;
@@ -250,7 +368,7 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 			}
 		}
 	}
-	if (!tp) {
+	if (!tp || (use != FileUse::Read && !book_conflict(tmp, true).empty())) {
 		if (made_dir) remove_empty_dir(dir);
 		message(lang::f("err.engine_path", {path}), MB_ICONWARNING);
 		return std::nullopt;
@@ -285,6 +403,7 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 	}
 	PendingMove m{tmp, path, role, use == FileUse::Replace};
 	m.temp_dir = dir;
+	m.direct = use == FileUse::Direct;
 	if (wthor) {
 		// from before the players are read until they are back in their place, for all the windows: the names another
 		// window adds to WTHOR.JOU meanwhile would be lost (the file of the lock goes with it)
@@ -362,6 +481,7 @@ bool complete_book_text(const std::wstring &file)
 // renamed over it (`to` is never left half written). Taken away from its place when it could be.
 bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
 {
+	if (!WriteGuard::allows(from) || !WriteGuard::allows(to)) return false;
 	auto warn = [&] { app.log(lang::f("log.file_permissions", {to})); };
 #if defined(_WIN32)
 	// 置換先のアクセス許可と、親からの継承の有無を保つ。
@@ -406,6 +526,7 @@ bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
 	const auto prefix = to + L".part" + std::to_wstring(process_id());
 	for (unsigned i = 0; ; ++i) {
 		part = i ? prefix + L"-" + std::to_wstring(i) : prefix;
+		if (!WriteGuard::allows(part)) return false;
 		if (CopyFileW(from.c_str(), part.c_str(), TRUE)) break;
 		const DWORD error = GetLastError();
 		if (i == 99 || (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS &&
@@ -421,7 +542,7 @@ bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
 	FILE *out = ::fdopen(fd, "wb");
 	if (!out) {
 		::close(fd);
-		::unlink(name.c_str());
+		delete_file(part);
 		return false;
 	}
 	bool copied = false;
@@ -459,7 +580,10 @@ bool App::finish_moves(int role, bool ended_well, int job)
 		const bool written = file_exists(it->from);
 		if (!written && it->optional) {
 			// (nothing to put in place)
-		} else if (!ended_well || it->failed || !written || (it->book_text && !complete_book_text(it->from))) {
+		} else if (!ended_well || it->failed || !written ||
+		           !book_conflict(it->to, role != 0 || !it->direct).empty() ||
+		           (!it->also_to.empty() && !book_conflict(it->also_to, true).empty()) ||
+		           (it->book_text && !complete_book_text(it->from))) {
 			all_ok = false;
 			log(lang::f("log.file_not_replaced", {it->to}));
 			delete_file(it->from);
@@ -541,6 +665,10 @@ void App::open_log()
 
 bool App::start_tool(const std::string &commands, const std::wstring &label, JobFiles *files)
 {
+	if (queued_book_conflict(commands, 2)) {
+		message(lang::t("err.book_save_conflict"), MB_ICONWARNING);
+		return false;
+	}
 	if (tool_busy_) {
 		message(lang::t("tool.busy"), MB_ICONINFORMATION);
 		return false;

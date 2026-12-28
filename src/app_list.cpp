@@ -446,9 +446,10 @@ bool App::ask_book_lines(int loss, int depth, int n, bool add)
 		return false;
 	}
 	std::string out = line_commands(game_.start(), moves_to_cursor());
-	eng_[0].board = key_of(game_.now());
 	out += "book bestlines id=" + std::to_string(id) + " loss=" + std::to_string(std::clamp(loss, 0, 129)) +
 	       " depth=" + std::to_string(std::clamp(depth, 1, 60)) + " solved=stop which=all file=\"" + *path + "\"\n";
+	if (queued_book_conflict(out)) return false;
+	eng_[0].board = key_of(game_.now());
 	requests_[id] = {add ? Request::ListBookAdd : Request::ListBook, key_of(game_.now())};
 	list_book_limit_ = std::max(1, n);
 	list_book_start_ = game_.start();

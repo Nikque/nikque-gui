@@ -1,7 +1,6 @@
 // The app with the main engine: the lines the engine writes and what becomes of the requests. The engine is this
 // program started again with "--engine": it writes back the lines it reads that begin with '!' (without the '!').
 #include <windows.h>
-#include <aclapi.h>
 
 #include <wrl/client.h>
 
@@ -25,6 +24,7 @@
 #include <vector>
 
 #include "app.h"
+#include <aclapi.h>
 #include "form.h"
 #include "lang.h"
 #include "paths.h"
@@ -1740,6 +1740,12 @@ static std::wstring key_head(const char *key)
 // and the engine is not ended. What was asked is done when it has ended. Otherwise it is ended 2 seconds after "quit",
 // as before. An export of the lines of book deviate does not change the book.
 
+// 短い名前（8.3）の無いドライブのふりをする。
+struct NoShortNames {
+	NoShortNames() { short_names = false; }
+	~NoShortNames() { short_names = true; }
+};
+
 static void test_save_permissions()
 {
 	auto a = make_app();
@@ -1836,6 +1842,66 @@ static void test_script_failures()
 	}
 }
 
+// 守りが断りすぎない事：book の置き場が使えない時や、日本語と空白の道でも、ほかの保存は働く。
+static void test_book_guard_not_too_strict()
+{
+	auto a = make_app();
+	a->write_guard_.enable();  // 試しの窓は prepare を通らないので、ここで守りを有効にする。
+	const auto root = path_join(a->temp_dir_, L"守り 試し");
+	const auto books = path_join(root, L"本 置き場"), out = path_join(root, L"出力 先");
+	CHECK(make_dir(root) && make_dir(books) && make_dir(out));
+	for (const char *sec : {"nikque", "newedax"}) a->ini_.set(sec, "dir", narrow(root));
+	const auto check_writes = [&](const wchar_t *what) {
+		const auto file = path_join(out, L"棋譜 一覧.txt");
+		a->ini_path_ = path_join(out, L"config.ini");
+		const bool ok = a->book_conflict(file, true).empty() && WriteGuard::allows(file) && write_file(file, "x") &&
+		                a->save_config() && a->save_log(path_join(out, L"log.txt")) &&
+		                WriteGuard::allows(path_join(a->temp_dir_, L"f1.txt"));
+		if (!ok) std::printf("refused: %s\n", narrow(what).c_str());
+		CHECK(ok);
+	};
+	std::wstring away;
+	for (wchar_t c = L'D'; c <= L'Z' && away.empty(); ++c)
+		if (!(GetLogicalDrives() & (1u << (c - L'A')))) away = std::wstring(1, c) + L":\\books\\away.dat";
+	const auto set_books = [&](const std::wstring &own, const std::wstring &other) {
+		a->ini_.set("nikque", "book", narrow(own));
+		a->ini_.set("newedax", "book", narrow(other));
+	};
+	const auto own = path_join(books, L"自分 の.dat");
+	CHECK(write_file(own, "book"));
+	a->kind_ = EngineKind::Nikque18;
+	set_books(path_join(books, L"無い.dat"), path_join(books, L"これも無い.dat"));
+	check_writes(L"no book");
+	set_books(own, own);
+	check_writes(L"same book");
+	if (!away.empty()) {
+		set_books(own, away);
+		check_writes(L"other drive away");
+		set_books(away, own);
+		check_writes(L"own drive away");
+		CHECK(!a->book_conflict(away, true).empty() && !WriteGuard::allows(own));
+	}
+	set_books(L"\\\\nikque-no-such-host\\share\\book.dat", own);
+	check_writes(L"unreachable share");
+	// 切れた共有や、先の無いジャンクションの下に相手の book があっても断らない。
+	const auto gone = path_join(root, L"gone-target"), dangling = path_join(root, L"gone-link");
+	CHECK(CreateDirectoryW(gone.c_str(), nullptr) &&
+	      _wsystem((L"mklink /J \"" + dangling + L"\" \"" + gone + L"\" >nul").c_str()) == 0 && RemoveDirectoryW(gone.c_str()));
+	for (const auto &lost : {std::wstring(L"\\\\localhost\\nikque-gui-no-such-share\\book.dat"), path_join(dangling, L"book.dat")}) {
+		set_books(own, lost);
+		check_writes(lost.c_str());
+		CHECK(!a->book_conflict(lost, true).empty() && !a->book_conflict(own, true).empty() && !WriteGuard::allows(own));
+	}
+	CHECK(RemoveDirectoryW(dangling.c_str()));
+	set_books(own, path_join(books, L"別.dat"));
+	const std::wstring deny = L"icacls \"" + books + L"\" /deny *S-1-1-0:(WD,AD) >NUL";
+	CHECK(_wsystem(deny.c_str()) == 0);
+	CHECK(!write_file(path_join(books, L"new.txt"), "x"));
+	check_writes(L"read-only book folder");
+	CHECK(!WriteGuard::allows(own));
+	CHECK(_wsystem((L"icacls \"" + books + L"\" /remove:d *S-1-1-0 >NUL").c_str()) == 0);
+}
+
 static void test_book_and_compare()
 {
 	auto a = make_app();
@@ -1852,12 +1918,96 @@ static void test_book_and_compare()
 	// 以前の履歴、手動選択、別名保存、設定からの起動で同じ実体を守る。
 	const auto original = path_join(nikque, L"data\\book.dat"), alias = path_join(heath, L"alias.dat");
 	CHECK(write_file(original, "test") && CreateHardLinkW(alias.c_str(), original.c_str(), nullptr));
+	a->write_guard_.enable();  // 試しの窓は prepare を通らないので、ここで守りを有効にする。
 	a->ini_.set("books", "recent1", narrow(original));
+	// 実物に触れず、各操作の後に 4 バイトとリンクの両方を確認する。
+	std::error_code ec;
+	const auto intact = [&] {
+		std::string bytes;
+		CHECK(read_file(original, &bytes) && bytes == "test" && std::filesystem::equivalent(original, alias, ec));
+	};
+	for (const char *line : {"s alias.dat", "save alias.dat", "set save =alias.dat", "book bestlines id=2 file=alias.dat",
+	                         "B BESTLINES FILE=\"alias.dat\"", "book bestlines fi\"le\"=alias.dat", "set b =export alias.dat",
+	                         "book extract draw alias.dat", "base correct alias.dat 2", "base complete alias.dat",
+	                         "base append in alias.dat", "base unique in alias.dat", "base problem in 2 alias.dat",
+	                         "base tofen in 2alias.dat", "edaxify alias.dat", "select-hard in alias.dat", "script-to-obf in alias.dat",
+	                         "book-file alias.dat", "set -book-file = alias.dat", "option-file settings.ini", "ui-log-file alias.dat",
+	                         "book deviate export alias.dat", "b deviate3 1 2export alias.dat",
+	                         "book bestlines file=ok file=ALIAS.DAT", "save .\\alias.dat", "set book =save alias.dat",
+	                         "book info\nbook bestlines id=1 file=alias.dat", "book bestlines file=alias.dat:stream"}) {
+		CHECK(a->queued_book_conflict(line));
+	}
+	CHECK(!a->queued_book_conflict("book bestlines id=1 file=ordinary.txt"));
+	CHECK(!a->queued_book_conflict("book merge alias.dat"));
+	FileLock lock;
+	CHECK(!lock.lock(alias, true));
+	lock.close();
+	// 一時フォルダーの掃除は、中にある book の別名を消さない。
+	const auto saved_temp = a->temp_dir_;
+	a->temp_dir_ = path_join(heath, L"cleanup");
+	const auto leftover = path_join(a->temp_dir_, L"out");
+	CHECK(make_dir(a->temp_dir_) && CreateHardLinkW(leftover.c_str(), original.c_str(), nullptr));
+	CHECK(make_dir(path_join(a->temp_dir_, L".nikque-gui-temp-v1")));
+	CHECK(a->temp_lock_.lock(path_join(a->temp_dir_, L".lock"), true));
+	a->cleanup_temp_dir();
+	CHECK(file_exists(leftover));
+	a->temp_dir_ = saved_temp;
+	CHECK(DeleteFileW(leftover.c_str()));
+	intact();
+	const auto spaced = path_join(heath, L"long name for book.txt");
+	CHECK(CreateHardLinkW(spaced.c_str(), original.c_str(), nullptr));
+	CHECK(a->queued_book_conflict("save long name for book.txt"));
+	CHECK(a->queued_book_conflict("book bestlines id=2 file=\"long name for book.txt\""));
+	wchar_t short_path[MAX_PATH];
+	const DWORD length = GetShortPathNameW(spaced.c_str(), short_path, MAX_PATH);
+	if (length && length < MAX_PATH && !same_file(short_path, spaced)) {
+		CHECK(!a->save_log(short_path));
+		CHECK(a->queued_book_conflict("save " + narrow(short_path)));
+		std::puts("8.3 OK");
+	}
+	for (const auto &[name, command] : std::vector<std::pair<std::wstring, std::string>>{
+	         {L"weval.ppm", "weval games.wtb"}, {L"WTHOR.JOU", "base append in games.wtb"},
+	         {L"out.txt.saving.123", "book bestlines id=1 file=out.txt"},
+	         {L"games.txt.completing.txt", "base complete games.txt"}}) {
+		const auto other_file = path_join(heath, name);
+		CHECK(CreateHardLinkW(other_file.c_str(), original.c_str(), nullptr));
+		CHECK(a->queued_book_conflict(command));
+		CHECK(DeleteFileW(other_file.c_str()));
+		intact();
+	}
+	const auto config = path_join(heath, L"edax.ini");
+	CHECK(write_file(config, "set UI_LOG_FILE = alias.dat\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(config, "ui-log-file = ordinary.log\n") && a->engine_files_ok(EngineKind::Newedax));
+	CHECK(DeleteFileW(config.c_str()));
+	// GUI 自身の書き込みの道。
+	CHECK(!a->script_command("screenshot " + narrow(original), 1, &err));
+	for (const auto &line : {"savelog " + narrow(alias), "list save " + narrow(original)}) {
+		CHECK(!a->script_command(line, 1, &err));
+		intact();
+	}
+	CHECK(!a->script_command("learn book bestlines file=alias.dat", 1, &err));
+	a->learn_queue_.clear();
+	CHECK(!a->write_missing(alias));
+	const auto extended = L"\\\\?\\" + std::filesystem::path(original).lexically_normal().wstring();
+	CHECK(std::filesystem::equivalent(extended, original, ec) && !a->save_log(extended));
+	CHECK(!copy_file(config, alias) && !copy_file(self, alias));
+	const auto removable = path_join(heath, L"for-delete");
+	CHECK(CreateHardLinkW(removable.c_str(), original.c_str(), nullptr));
+	CHECK(!delete_file(removable) && std::filesystem::equivalent(removable, original, ec));
+	CHECK(DeleteFileW(removable.c_str()));
+	CHECK(!move_file(alias, alias + L".moved"));
+	intact();
 	int warned = 0;
 	a->message_hook_ = [&](const std::wstring &s, UINT) {
 		if (s.find(lang::t("engine.nikque")) != std::wstring::npos) ++warned;
 		return IDCANCEL;
 	};
+	a->ini_.set("newedax", "recent1", "alias.dat");
+	a->on_command(cmd::RecentBook0);
+	CHECK(warned == 1 && a->ini_.get("newedax", "book").empty());
+	a->ini_.set("newedax", "recent1", narrow(original));
+	warned = 0;
 	a->on_command(cmd::RecentBook0);
 	a->pick_open_hook_ = [&](const std::wstring &) { return alias; };
 	a->on_command(cmd::OpenBook);
@@ -1893,6 +2043,19 @@ static void test_book_and_compare()
 	a->on_command(cmd::RecentBook0);
 	CHECK(a->eng_[0].alive && a->book_file() == copy);
 	CHECK(a->ini_.get("newedax", "recent1") == narrow(copy) && a->ini_.get("books", "recent1") == narrow(original));
+	CHECK(!a->script_command("tool book save alias.dat", 1, &err));
+	CHECK(!a->script_command("edax save alias.dat", 1, &err) && !a->learning_);
+	for (const char *prefix : {"tool ", "edax ", "learn "}) {
+		CHECK(!a->script_command(std::string(prefix) + "book bestlines id=1 file=\"alias.dat\"", 1, &err));
+		a->learn_queue_.clear();
+		intact();
+	}
+	{
+		const NoShortNames no_short;
+		CHECK(!a->script_command("edax save \"" + narrow(spaced) + "\"", 1, &err));
+		CHECK(!a->learning_ && a->reads_after_job_.empty());
+		intact();
+	}
 	CHECK(!a->script_command("edax book save alias.dat", 1, &err));
 	CHECK(!a->script_command("edax b save \"" + narrow(alias) + "\"", 1, &err));
 	CHECK(!a->script_command("learn book save alias.dat", 1, &err));
@@ -4450,13 +4613,6 @@ static void test_rewrite_wthor_jou()
 	std::filesystem::remove_all(dir, ec);
 }
 
-// Helper: a folder on a drive without 8.3 short names (here next to app_test.exe on D:) so FileUse::Read of a
-// spaced file name is guaranteed to go through temp_dir_.
-struct NoShortNames {
-	NoShortNames() { short_names = false; }
-	~NoShortNames() { short_names = true; }
-};
-
 static std::wstring no_short_name_test_dir(const wchar_t *name)
 {
 	const size_t slash = self.find_last_of(L"\\/");
@@ -5493,7 +5649,6 @@ static void test_script_output_words()
 	for (const auto &x : cases) {
 		for (const bool there : {false, true}) {
 			const bool known = std::string_view(x.head) != "save ";
-			if (there && !known) continue;  // (a file there of a command not known: read)
 			if (there) CHECK(write_file(lines, "old"));
 			else delete_file(lines);
 			CHECK(a->script_command(x.command, 1, &err));
@@ -5786,6 +5941,28 @@ int main(int argc, char **argv)
 	std::setvbuf(stdout, nullptr, _IONBF, 0);  // (the lines before a crash are kept)
 	const std::wstring run_temp = run_temp_folder();
 	if (run_temp.empty()) return 2;
+	if (argc == 3 && std::string(argv[2]) == "--book-guard") {
+		test_save_permissions();
+		test_script_failures();
+		test_replace_after_job();
+		test_learn_queue();
+		test_export_then_learning();
+		test_continue_learning();
+		test_script_base_append_unique();
+		test_script_base_problem_tofen();
+		test_script_book_export_replace();
+		test_read_temp_cleanup();
+		test_write_rewrite_discard_on_fail();
+		test_wthor_jou_concurrent_write();
+		test_temp_dir_unique_and_cleanup();
+		test_script_output_words();
+		test_book_and_compare();
+		test_book_guard_not_too_strict();
+		std::error_code ec;
+		std::filesystem::remove_all(run_temp, ec);
+		std::printf("%d failures\n", failures);
+		return failures != 0;
+	}
 	std::printf("%s\n", "test_engine_default");
 	test_engine_default();
 	std::printf("%s\n", "test_mixed_lines");
@@ -5933,6 +6110,7 @@ int main(int argc, char **argv)
 	test_save_permissions();
 	test_script_failures();
 	test_book_and_compare();
+	test_book_guard_not_too_strict();
 	test_close_waits_for_save();
 	std::printf("%s\n", "test_save_failed");
 	test_save_failed();

@@ -1,6 +1,7 @@
 // src/gfx.h and the Canvas of src/gfx_types.h on Linux: Cairo into a picture of the size of the drawing area (in the
 // pixels of the screen, drawn in the pixels of GTK), put on the screen by the drawing area (src/linux/app_linux.cpp);
 // the text with Pango, the shapes of the numbers from the outlines of their glyphs, their glow as the blurred shape.
+#include "platform.h"
 #include <cairo.h>
 #include <gtk/gtk.h>
 #include <pango/pangocairo.h>
@@ -787,6 +788,7 @@ void Gfx::clear_fonts()
 
 bool Gfx::save_png(const std::wstring &path, const RectU &crop, const std::function<void()> &draw)
 {
+	if (!WriteGuard::allows(path)) return false;
 	if (!impl_ || !impl_->cr || drawing_ || width_ == 0 || height_ == 0) return false;
 	if (crop.right <= crop.left || crop.bottom <= crop.top || crop.right > width_ || crop.bottom > height_) return false;
 	cairo_surface_t *all = make_surface(impl_->px_w, impl_->px_h, impl_->scale);

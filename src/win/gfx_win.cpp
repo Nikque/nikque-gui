@@ -1,3 +1,4 @@
+#include "platform.h"
 #include "gfx.h"
 
 #include "lang.h"
@@ -612,6 +613,7 @@ void Gfx::stroke_shape(const NumberShape &s, ID2D1Brush *b, float stroke_w)
 
 bool Gfx::save_png(const std::wstring &path, const D2D1_RECT_U &crop, const std::function<void()> &draw)
 {
+	if (!WriteGuard::allows(path)) return false;
 	if (!dc_ || drawing_ || width_ == 0 || height_ == 0) return false;
 	if (crop.right <= crop.left || crop.bottom <= crop.top || crop.right > width_ || crop.bottom > height_) return false;
 	const D2D1_PIXEL_FORMAT pf = D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED);

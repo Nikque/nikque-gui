@@ -420,13 +420,17 @@ bool App::start_best_export(int loss, int depth, const std::string &solved, cons
 		return false;
 	}
 	const std::string &path = *name;
-	best_file_ = file;
 	// the game up to the place shown (the lines start from the start of the game), then the command
 	std::string out = line_commands(game_.start(), moves_to_cursor());
-	eng_[0].board = key_of(game_.now());
 	const int id = new_id();
 	out += "book bestlines id=" + std::to_string(id) + " loss=" + std::to_string(loss) + " depth=" +
 	       std::to_string(depth) + " solved=" + solved + " which=" + which + " file=\"" + path + "\"\n";
+	if (queued_book_conflict(out)) {
+		message(lang::t("err.book_save_conflict"), MB_ICONWARNING);
+		return false;
+	}
+	best_file_ = file;
+	eng_[0].board = key_of(game_.now());
 	requests_[id] = {Request::BestExport, key_of(game_.now())};
 	send(0, out);
 	log(lang::f("best.started", {best_file_}));

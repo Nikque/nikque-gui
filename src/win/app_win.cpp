@@ -268,7 +268,7 @@ std::wstring App::pick_save(const wchar_t *patterns_or_filter, const wchar_t *ex
 	of.nMaxFile = static_cast<DWORD>(std::size(file));
 	of.lpstrDefExt = ext;
 	if (!title.empty()) of.lpstrTitle = title.c_str();
-	of.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+	of.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOTESTFILECREATE;
 	return GetSaveFileNameW(&of) ? std::wstring(file) : std::wstring();
 }
 

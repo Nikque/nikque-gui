@@ -15,19 +15,21 @@ bool is_full_path(std::wstring_view w) { return w.size() >= 2 && (w[1] == L':' |
 
 FILE *open_file(const std::wstring &path, const wchar_t *mode)
 {
+	if ((*mode != L'r' || std::wcschr(mode, L'+')) && !WriteGuard::allows(path)) return nullptr;
 	FILE *f = nullptr;
 	if (_wfopen_s(&f, path.c_str(), mode) != 0) return nullptr;
 	return f;
 }
 
-bool delete_file(const std::wstring &path) { return DeleteFileW(path.c_str()) != 0; }
+bool delete_file(const std::wstring &path) { return WriteGuard::allows(path) && DeleteFileW(path.c_str()) != 0; }
 
 bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allowed)
 {
+	if (!WriteGuard::allows(from) || !WriteGuard::allows(to)) return false;
 	return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | (copy_allowed ? MOVEFILE_COPY_ALLOWED : 0)) != 0;
 }
 
-bool copy_file(const std::wstring &from, const std::wstring &to) { return CopyFileW(from.c_str(), to.c_str(), FALSE) != 0; }
+bool copy_file(const std::wstring &from, const std::wstring &to) { return WriteGuard::allows(to) && CopyFileW(from.c_str(), to.c_str(), FALSE) != 0; }
 
 bool make_dir(const std::wstring &path) { return CreateDirectoryW(path.c_str(), nullptr) != 0; }
 
@@ -60,6 +62,7 @@ bool same_file(const std::wstring &a, const std::wstring &b)
 bool FileLock::lock(const std::wstring &path, bool create, bool temporary)
 {
 	close();
+	if (!WriteGuard::allows(path)) return false;
 	if (create && temporary) {
 		h_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
 		                 FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr);

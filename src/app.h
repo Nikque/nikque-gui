@@ -416,6 +416,7 @@ public:
 	HWND hwnd_ = nullptr;
 	HINSTANCE inst_ = nullptr;
 	std::wstring exe_dir_, ini_path_, temp_dir_;
+	WriteGuard write_guard_{[this](const std::wstring &path) { return book_conflict(path, true).empty(); }};
 	FileLock temp_lock_;  // held on temp_dir_\.lock while running so other windows never delete it
 	Ini ini_;
 	KeyMap keys_;
@@ -524,6 +525,7 @@ public:
 		std::wstring temp_dir;  // folder in temp_dir_ made for this file
 		int job = 0;  // 0: unbound (direct tests), else tool_end_id_ / learn_end_id_ of the job that owns it
 		std::unique_ptr<FileLock> players_lock;
+		bool direct = false;  // FileUse::Direct（今の book への保存が一時フォルダーを通る場合がある）
 	};
 	struct TempRead {
 		std::vector<std::wstring> files;  // temporary copies (the file itself, and WTHOR.JOU / WTHOR.TRN for .wtb)
@@ -897,7 +899,8 @@ public:
 	void start_learning_at(const std::string &command, const Position &start, const std::string &moves, bool keeps_book = false,
 	                       JobFiles *files = nullptr);
 	void queue_missing();
-	bool queued_book_conflict(const std::string &command);
+	bool engine_aux_conflict(const std::wstring &file, bool book) const;
+	bool queued_book_conflict(const std::string &command, int role = 0) const;
 	bool prepare_book_commands(const std::string &command, std::string *out, JobFiles *files);
 	void next_in_queue();
 	void reduce_command();  // the menu: the window of X, Y and the position, then reduce_book

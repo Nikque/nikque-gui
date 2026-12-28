@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../platform.h"
+#include "../ini.h"
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
@@ -19,7 +21,7 @@ inline int lock_before_publish(const std::string &name)
 	const bool published = ::fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 &&
 	                       ::flock(fd, LOCK_EX | LOCK_NB) == 0 && ::link(tmp.c_str(), name.c_str()) == 0;
 	const int error = errno;
-	::unlink(tmp.c_str());
+	delete_file(widen(tmp));
 	if (published) return fd;
 	::close(fd);
 	errno = error;

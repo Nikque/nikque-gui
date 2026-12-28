@@ -5,6 +5,7 @@
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
 
+#include "platform.h"
 #include "../gfx.h"
 
 #include <algorithm>
@@ -678,6 +679,7 @@ void Gfx::clear_fonts()
 
 bool Gfx::save_png(const std::wstring &path, const RectU &crop, const std::function<void()> &draw)
 {
+	if (!WriteGuard::allows(path)) return false;
 	if (!impl_ || !impl_->bitmap || drawing_ || width_ == 0 || height_ == 0) return false;
 	if (crop.right <= crop.left || crop.bottom <= crop.top || crop.right > width_ || crop.bottom > height_) return false;
 	CGContextRef g = make_bitmap(impl_->px_w, impl_->px_h, impl_->scale);

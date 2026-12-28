@@ -1,6 +1,7 @@
 // The engines: the main one reads the book (book analyses), the search one reads no book (hint).
 // A request is sent once per position; answers are kept in the cache, so a position seen again is shown at once.
 #include <cstdio>
+#include <filesystem>
 #include <utility>
 
 #include "app.h"
@@ -86,6 +87,53 @@ std::wstring App::engine_eval(EngineKind k) const
 	return ev.empty() ? path_join(engine_dir(k), L"data\\eval.dat") : absolute(engine_dir(k), ev);
 }
 
+// 起動時にエンジン自身が読む二つの設定。ログを開くのは命令の受信より早い。
+// options の settings_parse_line と同じ区切りで読み、外部設定への再委任は断る。
+static bool safe_engine_settings(const App &app, const std::wstring &dir, const std::wstring &path)
+{
+	std::error_code ec;
+#ifdef _WIN32
+	if (!std::filesystem::exists(path, ec)) return !ec;
+#else
+	if (!std::filesystem::exists(narrow(path), ec)) return !ec;
+#endif
+	if (!app.book_conflict(path, true).empty()) return false;
+	std::string text;
+	if (!read_file(path, &text) || file_size(path) != text.size() || text.find('\0') != text.npos) return false;
+	for (size_t at = 0; at < text.size();) {
+		const auto end = std::min(text.find('\n', at), text.size());
+		auto line = text.substr(at, end - at);
+		at = end + 1;
+		if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
+		for (const auto &[from, to] : {std::pair{"\xe3\x80\x80", ' '}, std::pair{"\xef\xbc\x9d", '='}}) {
+			for (size_t i = 0; (i = line.find(from, i)) != line.npos; ++i) line.replace(i, 3, 1, to);
+		}
+		for (char &c : line) if (c == '\t' || c == '\r' || c == '\v' || c == '\f') c = ' ';
+		line = trim(line.substr(0, line.find('#')));
+		auto split = line.find('=');
+		if (split == line.npos) split = line.rfind(' ');
+		std::string key;
+		for (char ch : lower(line.substr(0, split))) {
+			if (ch == ' ' || ch == '_') ch = '-';
+			if (ch != '-' || (!key.empty() && key.back() != '-')) key += ch;
+		}
+		if (key.ends_with('-')) key.pop_back();
+		if (key.starts_with("set-")) key.erase(0, 4);
+		if (key == "option-file" || key == "o") return false;
+		if (!key.ends_with("-log-file") || split == line.npos) continue;
+		const auto value = trim(line.substr(split + 1));
+		if (value.empty()) continue;
+		const auto name = engine_text(value);
+#ifdef _WIN32
+		if (!name.empty() && (name[0] == L'\\' || name[0] == L'/') && !is_full_path(name)) return false;
+#else
+		if (name.find(L'\\') != name.npos) return false;
+#endif
+		if (acp(name) != value || !app.book_conflict(is_full_path(name) ? name : path_join(dir, name), true).empty()) return false;
+	}
+	return true;
+}
+
 bool App::engine_files_ok(EngineKind k)
 {
 	const std::wstring exe = engine_exe(k);
@@ -97,6 +145,13 @@ bool App::engine_files_ok(EngineKind k)
 	const std::wstring eval = engine_eval(k);
 	if (!file_exists(eval)) {
 		log(lang::f("log.no_eval", {eval}));
+		return false;
+	}
+	const auto folder = engine_dir(k);
+	const auto exe_folder = exe.substr(0, exe.find_last_of(L"\\/"));
+	if (!safe_engine_settings(*this, folder, path_join(folder, L"edax.ini")) ||
+	    !safe_engine_settings(*this, folder, path_join(exe_folder, L"config.ini"))) {
+		log(lang::t("err.book_save_conflict"));
 		return false;
 	}
 	return true;
@@ -121,6 +176,7 @@ std::optional<std::wstring> App::nobook_args(const wchar_t *name, bool made) con
 {
 	// a name the engine cannot keep would be ignored, and the engine would read its own book (data\book.dat)
 	const std::wstring path = path_join(temp_dir_, name);
+	if (!book_conflict(path, true).empty() || engine_aux_conflict(path, true)) return std::nullopt;
 	const auto f = engine_arg_path(path, EngineName::Book);
 	if (!f) return std::nullopt;
 	// An engine given a file that is not there makes a new book, with the start position searched at its level (a second
@@ -251,7 +307,10 @@ void App::start_engines()
 	// a book name the engine does not keep is ignored by it, and its own book (data\book.dat) is read instead
 	const auto book_arg = engine_arg_path(book, EngineName::Book);
 	eng_[0].error.clear();
-	if (!eng_[0].proc.running()) eng_[0].error = book_conflict(book);
+		if (!eng_[0].proc.running()) {
+		eng_[0].error = book_conflict(book);
+		if (eng_[0].error.empty() && engine_aux_conflict(book, true)) eng_[0].error = lang::t("err.book_save_conflict");
+	}
 	if (!eng_[0].error.empty()) {
 		log(eng_[0].error);
 		message(eng_[0].error, MB_ICONWARNING);
@@ -1279,6 +1338,7 @@ void App::switch_book(std::wstring path)
 {
 	if (refuse_while_book_busy()) return;
 	for (;;) {
+		if (!is_full_path(path)) path = path_join(engine_dir(), path);
 		const auto why = book_conflict(path);
 		if (why.empty()) break;
 		if (message(why + L"\n" + lang::t("ask.other_book"), MB_OKCANCEL | MB_ICONWARNING) != IDOK) return;
