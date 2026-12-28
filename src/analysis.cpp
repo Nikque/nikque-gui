@@ -87,14 +87,21 @@ void PosInfo::reset_search()
 		m.selectivity = 100;
 		m.bound = 0;
 		m.pv.clear();
+	}
+	search_level = 0;
+	search_done = false;
+	reset_compare();
+}
+
+void PosInfo::reset_compare()
+{
+	for (auto &m : moves) {
 		m.cmp_searched = false;
 		m.cmp_score = m.cmp_depth = 0;
 		m.cmp_score_100.reset();
 		m.cmp_selectivity = 100;
 		m.cmp_bound = 0;
 	}
-	search_level = 0;
-	search_done = false;
 	cmp_level = 0;
 	cmp_done = false;
 }
@@ -153,6 +160,13 @@ void AnalysisCache::clear_book()
 {
 	touch();
 	for (auto &[k, e] : map_) e.info.reset_book();
+}
+
+void AnalysisCache::clear_partial_compare()
+{
+	touch();
+	for (auto &[k, e] : map_)
+		if (!e.info.cmp_done) e.info.reset_compare();
 }
 
 void AnalysisCache::clear_search()

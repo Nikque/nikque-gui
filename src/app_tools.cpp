@@ -7,6 +7,15 @@
 #include <filesystem>
 #include <utility>
 
+#if defined(_WIN32)
+#include <aclapi.h>
+#else
+#include <cerrno>
+#include <cstdlib>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 #include "app.h"
 #include "form.h"
 #include "lang.h"
@@ -125,6 +134,26 @@ bool prepare_wthor_players(const std::wstring &path, size_t slash, const std::ws
 }
 
 }  // namespace
+
+std::wstring App::book_conflict(const std::wstring &path, bool include_own) const
+{
+	const auto other = other_kind();
+	auto matches = [&](const std::wstring &file) {
+		std::error_code ec;
+#ifdef _WIN32
+		if (std::filesystem::equivalent(path, file, ec)) return true;
+#else
+		if (std::filesystem::equivalent(narrow(path), narrow(file), ec)) return true;
+#endif
+		return same_target_path(path, file);
+	};
+	if (include_own && matches(book_file()))
+		return lang::f("err.other_book", {engine_name(), path});
+	// book_file は未指定のときだけ、旧版を含む実際のエンジンの既定名を返す。
+	if (matches(book_file(other)))
+		return lang::f("err.other_book", {lang::t(other == EngineKind::Newedax ? "engine.newedax" : "engine.nikque"), path});
+	return {};
+}
 
 void App::JobFiles::cancel()
 {
@@ -331,11 +360,82 @@ bool complete_book_text(const std::wstring &file)
 
 // `from` put in the place of `to`: renamed when both are on the same drive, else copied next to `to` and that copy
 // renamed over it (`to` is never left half written). Taken away from its place when it could be.
-bool put_in_place(const std::wstring &from, const std::wstring &to)
+bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
 {
+	auto warn = [&] { app.log(lang::f("log.file_permissions", {to})); };
+#if defined(_WIN32)
+	// 置換先のアクセス許可と、親からの継承の有無を保つ。
+	std::vector<BYTE> security;
+	PACL acl = nullptr;
+	BOOL present = FALSE, defaulted = FALSE;
+	DWORD flags = DACL_SECURITY_INFORMATION;
+	if (file_exists(to)) {
+		DWORD size = 0;
+		GetFileSecurityW(to.c_str(), flags, nullptr, 0, &size);
+		security.resize(size);
+		SECURITY_DESCRIPTOR_CONTROL control{};
+		DWORD revision = 0;
+		if (!size || !GetFileSecurityW(to.c_str(), flags, security.data(), size, &size) ||
+		    !GetSecurityDescriptorControl(security.data(), &control, &revision) ||
+		    !GetSecurityDescriptorDacl(security.data(), &present, &acl, &defaulted) || !present) {
+			security.clear();
+			warn();
+		} else {
+			flags |= (control & SE_DACL_PROTECTED) ? PROTECTED_DACL_SECURITY_INFORMATION : UNPROTECTED_DACL_SECURITY_INFORMATION;
+		}
+	}
+	auto apply = [&](const std::wstring &file) {
+		if (security.empty()) return;
+		auto name = file;
+		if (SetNamedSecurityInfoW(name.data(), SE_FILE_OBJECT, flags, nullptr, nullptr, acl, nullptr) != ERROR_SUCCESS) warn();
+	};
+	apply(from);
+#else
+	struct stat st;
+	const bool existing = ::stat(narrow(to).c_str(), &st) == 0;
+	if (existing) {
+		// 別のファイルシステムではコピーが済むまで読み取り権限を変えない。
+		struct stat source;
+		if (::stat(narrow(from).c_str(), &source) != 0) warn();
+		else if (source.st_dev == st.st_dev && ::chmod(narrow(from).c_str(), st.st_mode & 0777) != 0) warn();
+	} else if (errno != ENOENT) warn();
+#endif
 	if (move_file(from, to, false)) return true;
-	const std::wstring part = to + L".part" + std::to_wstring(process_id());
-	if (!copy_file(from, part) || !move_file(part, to, false)) {
+#if defined(_WIN32)
+	std::wstring part;
+	const auto prefix = to + L".part" + std::to_wstring(process_id());
+	for (unsigned i = 0; ; ++i) {
+		part = i ? prefix + L"-" + std::to_wstring(i) : prefix;
+		if (CopyFileW(from.c_str(), part.c_str(), TRUE)) break;
+		const DWORD error = GetLastError();
+		if (i == 99 || (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS &&
+		                !(error == ERROR_ACCESS_DENIED && path_exists(part)))) return false;
+	}
+	apply(part);
+	const bool copied = true;
+#else
+	auto name = narrow(to) + ".partXXXXXX";
+	const int fd = ::mkstemp(name.data());
+	if (fd < 0) return false;
+	const auto part = widen(name);
+	FILE *out = ::fdopen(fd, "wb");
+	if (!out) {
+		::close(fd);
+		::unlink(name.c_str());
+		return false;
+	}
+	bool copied = false;
+	if (FILE *in = open_file(from, L"rb")) {
+		char buf[16384];
+		while (const size_t n = fread(buf, 1, sizeof buf, in))
+			if (fwrite(buf, 1, n, out) != n) break;
+		copied = feof(in) && !ferror(in) && !ferror(out) && fflush(out) == 0;
+		if (copied && ((!existing && ::fstat(::fileno(in), &st) != 0) || ::fchmod(fd, st.st_mode & 0777) != 0)) warn();
+		fclose(in);
+	}
+	if (fclose(out) != 0) copied = false;
+#endif
+	if (!copied || !move_file(part, to, false)) {
 		delete_file(part);
 		return false;
 	}
@@ -369,12 +469,12 @@ bool App::finish_moves(int role, bool ended_well, int job)
 			const bool had_players = players && path_exists(it->also_to);
 			const std::wstring backup = path_join(it->temp_dir, L"old.jou");
 			bool ok = !players || ((!had_players || copy_file(it->also_to, backup)) &&
-			                       put_in_place(it->also_from, it->also_to));
-			if (ok && !put_in_place(it->from, it->to)) {
+			                       put_in_place(*this, it->also_from, it->also_to));
+			if (ok && !put_in_place(*this, it->from, it->to)) {
 				ok = false;
 				if (players) {
 					if (had_players) {
-						if (!put_in_place(backup, it->also_to))
+						if (!put_in_place(*this, backup, it->also_to))
 							log(lang::f("log.file_not_moved", {it->also_to, backup}));
 					} else {
 						delete_file(it->also_to);
@@ -712,6 +812,10 @@ bool App::book_job(int id, std::string *command, std::wstring *warning, JobFiles
 		const std::wstring f = pick_save(flt.c_str(), L"txt", ex ? L"book-export.txt" : L"book-lines.txt",
 		                                 t(ex ? "menu.learn.export" : "menu.learn.extract"));
 		if (f.empty()) return false;
+		if (const auto why = book_conflict(f, true); !why.empty()) {
+			message(why, MB_ICONWARNING);
+			return false;
+		}
 		// (the file confirmed to be replaced stays until the job has ended well: the engine writes a new one)
 		auto p = engine_path_or_say(f, FileUse::Replace, 0, files);
 		if (!p) return false;
@@ -741,6 +845,10 @@ bool App::book_job(int id, std::string *command, std::wstring *warning, JobFiles
 	case cmd::BookSaveAs: {
 		const std::wstring f = pick_save(books.c_str(), L"dat", L"book-copy.dat", t("menu.book.save_as"));
 		if (f.empty()) return false;
+		if (const auto why = book_conflict(f); !why.empty()) {
+			message(why, MB_ICONWARNING);
+			return false;
+		}
 		if (same_file(f, book_file())) {
 			*command = "book save";
 			return true;
@@ -781,8 +889,9 @@ bool App::book_job(int id, std::string *command, std::wstring *warning, JobFiles
 			message(t("err.command_letters"), MB_ICONWARNING);
 			return false;
 		}
-		*command = *e;
-		return true;
+		if (prepare_book_commands(*e, command, files)) return true;
+		message(t("err.book_save_conflict"), MB_ICONWARNING);
+		return false;
 	}
 	default: return false;
 	}

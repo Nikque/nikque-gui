@@ -81,6 +81,7 @@ struct PosInfo {
 	const MoveEval *find(int sq) const;
 	void reset_book();
 	void reset_book_params();  // only what comes of the book settings (a book changed: reset_book)
+	void reset_compare();
 	void reset_search();
 	// the book parts to be asked with `params`: what was known with other ones goes; true when they changed
 	bool set_book_params(const std::string &params);
@@ -110,6 +111,7 @@ public:
 	const PosInfo *peek(const Position &p) const;
 	void clear_book();     // the book changed
 	void clear_search();
+	void clear_partial_compare();
 	// room for at least `n` positions (the open nodes of the tree, kept while it is shown): the limit is never lowered
 	void keep_at_least(size_t n) noexcept { limit_ = std::max(limit_, n); }
 	// what is known of a position, for the position turned by a symmetry (the values and the book are the same)

@@ -1,6 +1,7 @@
 // The app with the main engine: the lines the engine writes and what becomes of the requests. The engine is this
 // program started again with "--engine": it writes back the lines it reads that begin with '!' (without the '!').
 #include <windows.h>
+#include <aclapi.h>
 
 #include <wrl/client.h>
 
@@ -1738,6 +1739,202 @@ static std::wstring key_head(const char *key)
 // may change the book, closing it does not wait on the thread of the window, which answers meanwhile (the log says so),
 // and the engine is not ended. What was asked is done when it has ended. Otherwise it is ended 2 seconds after "quit",
 // as before. An export of the lines of book deviate does not change the book.
+
+static void test_save_permissions()
+{
+	auto a = make_app();
+	auto file = path_join(a->temp_dir_, L"protected.txt");
+	CHECK(write_file(file, "old"));
+	auto descriptor = [&] {
+		DWORD bytes = 0;
+		GetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, nullptr, 0, &bytes);
+		std::vector<BYTE> data(bytes);
+		CHECK(bytes && GetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, data.data(), bytes, &bytes));
+		return data;
+	};
+	auto data = descriptor();
+	PACL acl = nullptr;
+	BOOL present = FALSE, defaulted = FALSE;
+	CHECK(GetSecurityDescriptorDacl(data.data(), &present, &acl, &defaulted) && present && acl);
+	if (!acl) return;
+	CHECK(SetNamedSecurityInfoW(file.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+	                            nullptr, nullptr, acl, nullptr) == ERROR_SUCCESS);
+	SECURITY_DESCRIPTOR_CONTROL control{};
+	DWORD revision = 0;
+	CHECK(GetSecurityDescriptorControl(descriptor().data(), &control, &revision) && (control & SE_DACL_PROTECTED));
+	CHECK(a->replace_path_or_say(file, 0));
+	if (a->moves_after_job_.empty()) return;
+	CHECK(write_file(a->moves_after_job_.front().from, "new"));
+	CHECK(a->finish_moves(0));
+	CHECK(GetSecurityDescriptorControl(descriptor().data(), &control, &revision) && (control & SE_DACL_PROTECTED));
+	std::string text;
+	CHECK(read_file(file, &text) && text == "new");
+}
+
+static void test_script_failures()
+{
+	for (bool save : {false, true}) {
+		auto a = make_app();
+		a->kind_ = EngineKind::Newedax;
+		a->ini_.set("nikque", "exe", "absent.exe");
+		if (save) {
+			start_engine(*a);
+			a->eng_[0].book_changed = true;
+		}
+		a->script_ = {{1, "engine nikque"}, {1, "log switch_failed"}};
+		a->pump_script();
+		if (save) {
+			CHECK(a->book_saving_ && !a->script_.empty());
+			const auto end = GetTickCount64() + 5000;
+			while (!a->eng_[0].proc.exited() && GetTickCount64() < end) Sleep(1);
+			CHECK(a->eng_[0].proc.exited());
+			a->end_save(false);
+			pump_app(*a);
+		}
+		CHECK(!a->eng_[0].alive && a->script_.empty() && !logged(*a, L"switch_failed"));
+	}
+	{
+		auto a = make_app();
+		start_engine(*a);
+		a->script_ = {{1, "edax book save"}, {1, "log lost_main"}};
+		a->pump_script();
+		CHECK(a->learning_ && a->moves_after_job_.empty());
+		a->eng_[0].proc.close(0);
+		a->on_engine(engine_tag(0, 1), 1);
+		CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"lost_main"));
+	}
+	for (bool done : {false, true}) {
+		auto a = make_app();
+		auto &s = a->eng_[4];
+		s.alive = s.proc.start(self, L"--engine", a->temp_dir_, a->hwnd_, WM_ENGINE, engine_tag(4, 1), nullptr);
+		s.generation = 1;
+		a->show_eval_ = true;
+		a->script_ = {{1, "compare on"}, {1, "wait"}, {1, "log compare_finished"}};
+		a->pump_script();
+		CHECK(a->cmp_busy_ && a->script_waiting() && !logged(*a, L"compare_finished"));
+		if (done) {
+			s.proc.send("!echo \"M" + std::to_string(a->cmp_marker_id_) + "\"\n!echo \"M" + std::to_string(a->cmp_end_id_) + "\"\n");
+			const auto end = GetTickCount64() + 5000;
+			while (a->cmp_busy_ && GetTickCount64() < end) {
+				MSG m{};
+				while (PeekMessageW(&m, a->hwnd_, WM_ENGINE, WM_ENGINE, PM_REMOVE)) a->on_engine(m.wParam, m.lParam);
+				Sleep(1);
+			}
+			pump_app(*a);
+			CHECK(!a->cmp_busy_ && logged(*a, L"compare_finished"));
+			a->eng_[1].alive = true;
+			a->script_ = {{1, "wait"}, {1, "log other_search"}};
+			a->pump_script();
+			CHECK(a->script_waiting());
+		} else {
+			a->on_engine(engine_tag(4, 1), 2);
+			CHECK(a->compare_ && a->cmp_busy_ && a->script_waiting());
+		}
+		s.proc.close(0);
+		a->on_engine(engine_tag(4, 1), 1);
+		CHECK(!a->compare_ && a->script_.empty() == !done);
+	}
+}
+
+static void test_book_and_compare()
+{
+	auto a = make_app();
+	std::wstring err;
+	const auto nikque = path_join(a->temp_dir_, L"nikque-test"), heath = path_join(a->temp_dir_, L"heath-test");
+	CHECK(make_dir(nikque) && make_dir(path_join(nikque, L"data")) && make_dir(heath));
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	a->ini_.set("nikque", "dir", narrow(nikque));
+	a->ini_.set("newedax", "dir", narrow(heath));
+	a->search_engine_ = false;
+	// 以前の履歴、手動選択、別名保存、設定からの起動で同じ実体を守る。
+	const auto original = path_join(nikque, L"data\\book.dat"), alias = path_join(heath, L"alias.dat");
+	CHECK(write_file(original, "test") && CreateHardLinkW(alias.c_str(), original.c_str(), nullptr));
+	a->ini_.set("books", "recent1", narrow(original));
+	int warned = 0;
+	a->message_hook_ = [&](const std::wstring &s, UINT) {
+		if (s.find(lang::t("engine.nikque")) != std::wstring::npos) ++warned;
+		return IDCANCEL;
+	};
+	a->on_command(cmd::RecentBook0);
+	a->pick_open_hook_ = [&](const std::wstring &) { return alias; };
+	a->on_command(cmd::OpenBook);
+	CHECK(warned == 2 && a->ini_.get("newedax", "book").empty());
+	a->pick_save_hook_ = a->pick_open_hook_;
+	App::JobFiles files;
+	std::wstring warning;
+	std::string command;
+	CHECK(!a->book_job(cmd::BookSaveAs, &command, &warning, &files));
+	for (int id : {cmd::LearnExport, cmd::LearnExtract}) {
+		App::JobFiles outputs;
+		CHECK(!a->book_job(id, &command, &warning, &outputs));
+	}
+	for (const char *line : {"book info\nb save alias.dat", "book export alias.dat", "b extract ALL alias.dat", "book extract draw alias.dat"})
+		CHECK(a->queued_book_conflict(line));
+	{
+		App::JobFiles batch;
+		CHECK(!a->prepare_book_commands("book info\nb save alias.dat", &command, &batch));
+		CHECK(a->prepare_book_commands("book info\nb export safe.txt\nbook extract draw lines.txt", &command, &batch));
+		CHECK(batch.moves.size() == 2 && batch.moves[0].book_text && !batch.moves[1].book_text);
+		CHECK(command.starts_with("book info\nb export ") && command.find("safe.txt") == std::string::npos);
+	}
+	a->ini_.set("nikque", "book", "other.dat");
+	a->ini_.set("newedax", "dir", narrow(nikque));
+	CHECK(a->book_conflict(a->book_file()).empty());
+	a->ini_.set("nikque", "book", "");
+	CHECK(!a->book_conflict(a->book_file()).empty());
+	a->ini_.set("newedax", "dir", narrow(heath));
+	const auto copy = path_join(heath, L"copy.dat");
+	CHECK(CopyFileW(original.c_str(), copy.c_str(), TRUE));
+	a->message_hook_ = [](const std::wstring &, UINT) { return IDOK; };
+	a->pick_open_hook_ = [&](const std::wstring &) { return copy; };
+	a->on_command(cmd::RecentBook0);
+	CHECK(a->eng_[0].alive && a->book_file() == copy);
+	CHECK(a->ini_.get("newedax", "recent1") == narrow(copy) && a->ini_.get("books", "recent1") == narrow(original));
+	CHECK(!a->script_command("edax book save alias.dat", 1, &err));
+	CHECK(!a->script_command("edax b save \"" + narrow(alias) + "\"", 1, &err));
+	CHECK(!a->script_command("learn book save alias.dat", 1, &err));
+	CHECK(!a->learning_ && a->learn_queue_.empty());
+	CHECK(!a->script_command("learn b extract draw alias.dat", 1, &err));
+	a->learn_queue_.clear();
+	CHECK(a->script_command("learn book export result.txt", 1, &err));
+	CHECK(a->script_command("learn start", 1, &err));
+	CHECK(a->moves_after_job_.size() == 1 && a->moves_after_job_.front().book_text);
+	a->learning_ended();
+	CHECK(!a->script_command("edax b export alias.dat", 1, &err));
+	if (a->learning_) a->learning_ended();
+	CHECK(!a->script_command("tool book extract all alias.dat", 1, &err));
+	if (a->tool_busy_) a->stop_tool();
+	CHECK(a->script_command("learn book save later.dat", 1, &err));
+	CHECK(CreateHardLinkW(path_join(heath, L"later.dat").c_str(), original.c_str(), nullptr));
+	CHECK(!a->script_command("learn start", 1, &err) && !a->learning_ && !a->queue_running_);
+	a->learn_queue_.clear();
+	a->eng_[0].book_changed = false;  // 試験用プロセスは book を変更しない。
+	a->stop_engines([] {});
+	a->ini_.set("newedax", "book", narrow(alias));
+	a->start_engines();
+	CHECK(!a->eng_[0].alive && !a->eng_[0].error.empty());
+	a->stop_engines([] {});
+	a->message_hook_ = [](const std::wstring &, UINT) { return IDOK; };
+	a->show_eval_ = true;
+	CHECK(a->script_command("compare on", 1, &err) && a->cmp_busy_);
+	auto &partial = a->cache_.get(a->game_.now());
+	partial.moves.front().cmp_searched = partial.moves.front().searched = true;
+	a->script_ = {{1, "wait"}, {1, "log after_failure"}};
+	a->pump_script();
+	CHECK(a->script_waiting() && !logged(*a, L"after_failure"));
+	a->eng_[4].proc.close(0);
+	a->on_engine(engine_tag(4, a->eng_[4].generation), 1);
+	CHECK(!a->compare_ && !partial.moves.front().cmp_searched && partial.moves.front().searched);
+	CHECK(a->script_.empty() && a->script_wait_ == App::ScriptWait::None && !logged(*a, L"after_failure"));
+	CHECK(a->script_command("compare on", 1, &err) && a->eng_[4].alive);
+	a->set_compare(false);
+	a->ini_.set("nikque", "exe", "absent.exe");
+	CHECK(!a->script_command("compare on", 1, &err) && !err.empty() && !a->compare_);
+}
+
 static void test_close_waits_for_save()
 {
 	const std::wstring saved = make_app()->temp_dir_ + L"ng-close-saved.txt";
@@ -1750,7 +1947,7 @@ static void test_close_waits_for_save()
 				a->ini_.set(sec, "dir", narrow(a->temp_dir_));
 				a->ini_.set(sec, "exe", narrow(self));
 				a->ini_.set(sec, "eval", narrow(self));
-				a->ini_.set(sec, "book", narrow(book));
+				if (std::string_view(sec) == engine_section(a->kind_)) a->ini_.set(sec, "book", narrow(book));
 			}
 		a->search_engine_ = false;
 		start_engine(*a, (L"--engine slowquit 2600 \"" + saved + L"\"").c_str());
@@ -1881,7 +2078,7 @@ static void test_close_waits_for_save()
 		a->restart_engines();
 		a->restart_main_engine();
 		CHECK(asked.size() == 6 && std::all_of(asked.begin(), asked.end(), [](const std::wstring &s) { return s == lang::t("save.busy"); }));
-		CHECK(a->ini_.get("nikque", "book") == narrow(book));
+		CHECK(a->ini_.get(engine_section(a->kind_), "book") == narrow(book));
 		a->script_.push_back({1, "log ng-after-save"});
 		a->pump_script();
 		CHECK(!logged(*a, L"ng-after-save"));
@@ -1905,6 +2102,16 @@ static void test_close_waits_for_save()
 		CHECK(asked.empty() && a->eng_[0].generation == 1);
 		CHECK(pump_until(*a, [&] { return !a->eng_[0].proc.running(); }, 10000) && file_there(saved));
 		DeleteFileW(book.c_str());
+	}
+	{
+		auto a = saving_app();
+		hook(*a);
+		auto &old = a->cache_.get(a->game_.now());
+		old.cmp_done = old.moves.front().cmp_searched = old.moves.front().searched = true;
+		std::wstring err;
+		CHECK(a->script_command("engine nikque", 1, &err));
+		CHECK(a->book_saving_ && !old.cmp_done && !old.moves.front().cmp_searched && !old.moves.front().searched);
+		CHECK(pump_until(*a, [&] { return !a->book_saving_; }, 10000));
 	}
 	// a learning in progress reads "quit" only after its end: ended after 2 seconds, without asking (as before)
 	{
@@ -3450,15 +3657,48 @@ static void test_replace_after_job()
 	job(out, true, false, "new");
 	CHECK(read_file(out, &text) && text == "new" && logged(*a, lang::f("log.file_moved", {out, L""}).substr(0, 8)));
 
+	// 出力先を開いたままにして移動を失敗させる。
+	const auto part = out + L".part" + std::to_wstring(process_id());
+	CHECK(write_file(part, "user") && write_file(out, "old"));
+	HANDLE held = CreateFileW(out.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+	CHECK(held != INVALID_HANDLE_VALUE);
+	job(out, true, false, "new");
+	CloseHandle(held);
+	CHECK(read_file(part, &text) && text == "user");
+	CHECK(read_file(out, &text) && text == "old");
+
+	// コピー元の移動だけを拒み、同じドライブでコピーを試す。
+	CHECK(SetFileAttributesW(part.c_str(), FILE_ATTRIBUTE_READONLY));
+	CHECK(make_dir(part + L"-1"));
+	CHECK(a->engine_path_or_say(out, App::FileUse::Replace, 2).has_value());
+	if (!a->moves_after_job_.empty()) {
+		const auto from = a->moves_after_job_.back().from;
+		CHECK(write_file(from, "copied"));
+		HANDLE src = CreateFileW(from.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+		CHECK(src != INVALID_HANDLE_VALUE);
+		CHECK(a->finish_moves(2, true) && read_file(out, &text) && text == "copied");
+		CloseHandle(src);
+		CHECK(read_file(part, &text) && text == "user" && dir_exists(part + L"-1"));
+	}
+	CHECK(SetFileAttributesW(part.c_str(), FILE_ATTRIBUTE_NORMAL));
+
 	const std::wstring wtb = dir + L"\\out.wtb", players = dir + L"\\WTHOR.JOU";
+	const auto lock = players + L".lock";
+	CHECK(write_file(lock, "user"));
 	CHECK(write_file(wtb, "old") && write_file(players, "p1"));
 	CHECK(a->engine_path_or_say(wtb, App::FileUse::Replace, 2).has_value() && !a->moves_after_job_.empty());
 	if (!a->moves_after_job_.empty()) {
 		const App::PendingMove &m = a->moves_after_job_.back();
 		CHECK(read_file(m.also_from, &text) && text == "p1" && m.also_to == players);
+		FileLock other;
+		CHECK(!other.lock(lock, true, true));
 		CHECK(write_file(m.also_from, "p2") && write_file(m.from, "games"));
 		a->finish_moves(2, true);
 		CHECK(read_file(wtb, &text) && text == "games" && read_file(players, &text) && text == "p2");
+		CHECK(read_file(lock, &text) && text == "user");
+		CHECK(other.lock(lock, true, true));
+		other.close();
+		CHECK(read_file(lock, &text) && text == "user");
 	}
 	std::filesystem::remove_all(dir, ec);
 }
@@ -4941,13 +5181,16 @@ static void test_temp_dir_unique_and_cleanup()
 	CHECK(make_dir(odd_lock) && make_dir(path_join(odd_lock, L".lock")));
 	keep.push_back(path_join(odd_lock, L"keep"));
 	CHECK(write_file(keep.back(), "keep"));
+	const auto unmarked = priv + L"nikque-gui-999999999";
+	CHECK(make_dir(unmarked) && write_file(path_join(unmarked, L"keep"), "user"));
 	CHECK(a1->prepare());
+	CHECK(file_exists(path_join(unmarked, L"keep")));
 	for (const auto &f : keep) CHECK(file_exists(f));
 	CHECK(!a1->temp_dir_.empty() && dir_exists(a1->temp_dir_));
 	CHECK(!same_file(a1->temp_dir_, stale_legacy) && !same_file(a1->temp_dir_, stale_1));
 	CHECK(!path_exists(path_join(a1->temp_dir_, L"r1\\out.txt")));
-	// stale unlocked folders from dead runs were cleaned up
-	CHECK(!dir_exists(stale_1) && !dir_exists(dead_locked));
+	// 旧版の場所も、利用者が同名で作った場所も残す。
+	CHECK(dir_exists(stale_1) && file_exists(path_join(dead_locked, L"junk.txt")));
 	// legacy folder with live current PID and no .lock is NOT deleted while PID is alive
 	CHECK(dir_exists(stale_legacy));
 
@@ -4978,8 +5221,50 @@ static void test_temp_dir_unique_and_cleanup()
 		}
 		return true;
 	}));
-	CHECK(!blocked.empty() && blocked != a3->temp_dir_ && a3->temp_lock_.locked() && !path_exists(blocked));
-	a3->cleanup_temp_dir();
+	CHECK(!blocked.empty() && blocked != a3->temp_dir_ && a3->temp_lock_.locked() && dir_exists(path_join(blocked, L".lock")));
+	// 異常終了を模擬する。印があっても錠がなくなった場所には手を出さない。
+	const auto missing_lock = priv + L"nikque-gui-999999997-1";
+	const auto stale = a3->temp_dir_;
+	a3->temp_lock_.close();
+	fs::rename(stale, missing_lock, ec);
+	CHECK(!ec && delete_file(path_join(missing_lock, L".lock")));
+	CHECK(a3->init_temp_dir());
+	CHECK(dir_exists(missing_lock));
+	const auto abandoned = a3->temp_dir_;
+	a3->temp_lock_.close();
+	auto cleaner = std::make_unique<App>();
+	CHECK(cleaner->init_temp_dir());
+	CHECK(!dir_exists(abandoned));
+	auto reused = std::make_unique<App>();
+	CHECK(reused->init_temp_dir() && same_file(reused->temp_dir_, abandoned));
+	const auto fresh = path_join(reused->temp_dir_, L"fresh");
+	CHECK(write_file(fresh, "new"));
+	a3->cleanup_temp_dir();  // 古い窓にはもう錠がない。
+	CHECK(file_exists(fresh));
+	cleaner->cleanup_temp_dir();
+	reused->cleanup_temp_dir();
+	CHECK(!dir_exists(abandoned));
+	const auto mark = L".nikque-gui-temp-v1";
+	CHECK(reused->init_temp_dir());
+	const auto folder = reused->temp_dir_, busy = path_join(folder, L"busy");
+	CHECK(write_file(busy, "hold"));
+	HANDLE h = CreateFileW(busy.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+	CHECK(h != INVALID_HANDLE_VALUE);
+	reused->cleanup_temp_dir();
+	CHECK(dir_exists(path_join(folder, mark)) && file_exists(path_join(folder, L".lock")));
+	CloseHandle(h);
+	static std::wstring failed;
+	CHECK(reused->init_temp_dir([](const std::wstring &dir) {
+		if (!make_dir(dir)) return false;
+		if (failed.empty()) {
+			failed = dir;
+			CHECK(write_file(path_join(dir, L".nikque-gui-temp-v1"), "keep"));
+		}
+		return true;
+	}));
+	CHECK(!dir_exists(folder));
+	CHECK(!path_exists(path_join(failed, L".lock")) && file_exists(path_join(failed, mark)));
+	reused->cleanup_temp_dir();
 	a1.reset();
 	a2.reset();
 
@@ -5645,6 +5930,9 @@ int main(int argc, char **argv)
 	std::printf("%s\n", "test_book_replaced");
 	test_book_replaced();
 	std::printf("%s\n", "test_close_waits_for_save");
+	test_save_permissions();
+	test_script_failures();
+	test_book_and_compare();
 	test_close_waits_for_save();
 	std::printf("%s\n", "test_save_failed");
 	test_save_failed();

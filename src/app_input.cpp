@@ -641,7 +641,7 @@ void App::on_command(int id)
 		return;
 	}
 	if (id >= cmd::RecentBook0 && id < cmd::RecentBook0 + 8) {
-		const std::string r = ini_.get("books", "recent" + std::to_string(id - cmd::RecentBook0 + 1));
+		const std::string r = recent_book(id - cmd::RecentBook0 + 1);
 		if (!r.empty()) switch_book(widen(r));
 		return;
 	}

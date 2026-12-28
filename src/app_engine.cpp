@@ -251,13 +251,18 @@ void App::start_engines()
 	// a book name the engine does not keep is ignored by it, and its own book (data\book.dat) is read instead
 	const auto book_arg = engine_arg_path(book, EngineName::Book);
 	eng_[0].error.clear();
-	if (!book_arg && !eng_[0].proc.running()) {
+	if (!eng_[0].proc.running()) eng_[0].error = book_conflict(book);
+	if (!eng_[0].error.empty()) {
+		log(eng_[0].error);
+		message(eng_[0].error, MB_ICONWARNING);
+		main_ok = false;
+	} else if (!book_arg && !eng_[0].proc.running()) {
 		eng_[0].error = lang::f("err.book_name", {book});
 		log(eng_[0].error);
 		main_ok = false;
 	}
 	// (not while the main engine runs: it may be saving the book, and a handle on the file makes its replacing fail)
-	if (kind_ == EngineKind::Nikque18 && !eng_[0].proc.running()) {
+	if (main_ok && kind_ == EngineKind::Nikque18 && !eng_[0].proc.running()) {
 		// nikque.18 cannot read the book form 2 of newedax ("NEDXBOOK")
 		if (FILE *f = open_file(book, L"rb")) {
 			char head[8] = {};
@@ -450,7 +455,7 @@ void App::end_save(bool cut)
 	}
 	update_menu();
 	invalidate();
-	schedule_script();  // (a script waits for the end of the save)
+	if (script_wait_ != ScriptWait::Engine) schedule_script();
 	std::function<void()> then = std::move(after_save_);
 	after_save_ = nullptr;
 	if (then) then();
@@ -498,8 +503,10 @@ void App::stop_engines(std::function<void()> then)
 	com_thinking_ = com_pondering_ = com_waiting_book_ = com_accept_ = false;
 	com_book_move_ = kNoMove;
 	cmp_busy_ = cmp_accept_ = false;
-	delete_file(path_join(temp_dir_, L"nobook.dat"));
-	delete_file(path_join(temp_dir_, L"nobook-tool.dat"));
+	if (!temp_dir_.empty()) {
+		delete_file(path_join(temp_dir_, L"nobook.dat"));
+		delete_file(path_join(temp_dir_, L"nobook-tool.dat"));
+	}
 	close_main_engine(std::move(then));  // (last: what was asked is done after it)
 }
 
@@ -515,10 +522,19 @@ void App::restart_engines()
 {
 	// (a learning command takes no input to stop: the engine would be closed in the middle of it)
 	if (refuse_while_book_busy()) return;
+	build_menu();
+	cache_.clear_book();
+	cache_.clear_search();
+	invalidate();
 	stop_engines([this] {
-		cache_.clear_book();
-		cache_.clear_search();
 		start_engines();
+		if (script_wait_ == ScriptWait::Engine) {
+			if (!eng_[0].alive) stop_waiting_script(ScriptWait::Engine);
+			else {
+				script_wait_ = ScriptWait::None;
+				schedule_script();
+			}
+		}
 		if (compare_) set_compare(true);  // the other engine of the kind chosen now
 		position_changed();
 	});
@@ -831,8 +847,9 @@ void App::eval_mismatch_box()
 
 void App::on_engine(WPARAM tag, LPARAM event)
 {
-	const bool ended = event != 0;
 	const int role = static_cast<int>(tag & 7);
+	// 比較側への書き込みに失敗しても、出力に終了印が届くことがある。
+	const bool ended = event == 1 || (event == 2 && role != 4);
 	if (role > 4) return;
 	EngineSlot &s = eng_[role];
 	if (static_cast<unsigned>(tag >> 3) != s.generation) return;  // from a process closed before
@@ -891,7 +908,11 @@ void App::on_engine(WPARAM tag, LPARAM event)
 			s.alive = s.lost = false;
 			log(lang::f("log.engine_ended", {lang::t(role == 3 ? "engine.play" : "engine.compare")}));
 			if (role == 3) com_thinking_ = com_pondering_ = com_accept_ = false;
-			else cmp_busy_ = cmp_accept_ = false;
+			else {
+				const bool pending = cmp_busy_ && script_wait_ == ScriptWait::Analysis && script_waiting();
+				set_compare(false);
+				if (pending) stop_waiting_script(ScriptWait::Analysis);
+			}
 		}
 		script_look();
 		return;
@@ -1204,7 +1225,10 @@ void App::on_engine(WPARAM tag, LPARAM event)
 			if (load_wait_.end_id) load_answered(true);  // (first: forget_main_requests forgets it)
 			forget_main_requests();
 			const int job = std::exchange(learn_end_id_, 0);
-			if (learning_ && !finish_moves(0, false, job)) stop_waiting_script(ScriptWait::Learn);  // (ended in the middle of a job: what it wrote is not put in place)
+			if (learning_) {
+				finish_moves(0, false, job);
+				stop_waiting_script(ScriptWait::Learn);
+			}
 			cleanup_read_temps(0);
 			learning_ = false;
 			queue_running_ = false;
@@ -1244,10 +1268,23 @@ void App::on_engine(WPARAM tag, LPARAM event)
 	script_look();
 }
 
+std::string App::recent_book(int i) const
+{
+	const auto key = "recent" + std::to_string(i);
+	return ini_.get(engine_section(kind_), key, ini_.get("books", key));
+}
+
 // Another book for the main engine (the menu, the recent books, a file dropped on the window).
-void App::switch_book(const std::wstring &path)
+void App::switch_book(std::wstring path)
 {
 	if (refuse_while_book_busy()) return;
+	for (;;) {
+		const auto why = book_conflict(path);
+		if (why.empty()) break;
+		if (message(why + L"\n" + lang::t("ask.other_book"), MB_OKCANCEL | MB_ICONWARNING) != IDOK) return;
+		path = pick_open(file_filter("filter.books", L"*.dat;*.dev*;*.store").c_str());
+		if (path.empty() || refuse_while_book_busy()) return;
+	}
 	if (message(lang::f("ask.open_book", {path}), MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
 		return;
 	const char *sec = engine_section(kind_);
@@ -1256,11 +1293,11 @@ void App::switch_book(const std::wstring &path)
 	// the recent books, newest first, up to 8
 	std::vector<std::string> recent{p};
 	for (int i = 1; i <= 8; ++i) {
-		const std::string r = ini_.get("books", "recent" + std::to_string(i));
+		const std::string r = recent_book(i);
 		if (!r.empty() && !iequals(r, p)) recent.push_back(r);
 	}
 	for (int i = 1; i <= 8; ++i)
-		ini_.set("books", "recent" + std::to_string(i), i <= static_cast<int>(recent.size()) ? recent[i - 1] : "");
+		ini_.set(sec, "recent" + std::to_string(i), i <= static_cast<int>(recent.size()) ? recent[i - 1] : "");
 	save_config();
 	build_menu();
 

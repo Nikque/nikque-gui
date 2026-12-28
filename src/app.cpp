@@ -97,6 +97,29 @@ static unsigned temp_folder_pid(std::wstring_view name, std::wstring_view prefix
 	return number(name.substr(0, dash), (std::numeric_limits<int>::max)());
 }
 
+static constexpr auto temp_marker = ".nikque-gui-temp-v1";
+
+static void remove_temp_dir(const std::filesystem::path &dir, FileLock &lock)
+{
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	const auto marker = dir / temp_marker;
+	if (!lock.locked()) return;
+	const auto key = dir / ".lock";
+	bool owned = fs::is_directory(fs::symlink_status(marker, ec));
+	if (owned) {
+		// 中身を消せなければ印と錠を残し、次の起動でやり直す。
+		for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+			if (it->path() == marker || it->path() == key) continue;
+			fs::remove_all(it->path(), ec);
+			if (ec) break;
+		}
+		owned = !ec && fs::remove(marker, ec);
+	}
+	lock.close();
+	if (owned && fs::remove(key, ec)) fs::remove(dir, ec);
+}
+
 bool App::init_temp_dir(bool (*create)(const std::wstring &))
 {
 	namespace fs = std::filesystem;
@@ -127,12 +150,14 @@ bool App::init_temp_dir(bool (*create)(const std::wstring &))
 			continue;
 		}
 		if (temp_lock_.lock(path_join(cand, L".lock"), true)) {
-			temp_dir_ = cand;
-			break;
+			if (fs::create_directory(sys_path(cand) / temp_marker, ec)) {
+				temp_dir_ = cand;
+				break;
+			}
+			temp_lock_.close();
+			fs::remove(sys_path(cand) / ".lock", ec);
 		}
-		// made but not locked (no space on the drive, ...): not used, nor left there (it was made just now: nothing of the
-		// user is in it); a few tries only
-		fs::remove_all(sys_path(cand), ec);
+		fs::remove(sys_path(cand), ec);  // 印がないので空のときだけ
 		if (++unlocked == 100) return false;
 	}
 	if (temp_dir_.empty()) return false;
@@ -153,32 +178,20 @@ bool App::init_temp_dir(bool (*create)(const std::wstring &))
 #endif
 		const unsigned pid = temp_folder_pid(name, prefix);
 		if (!pid || same_file(full, temp_dir_)) continue;
-		const std::wstring lock_file = path_join(full, L".lock");
-		if (path_exists(lock_file)) {
-			FileLock probe;
-			if (!probe.lock(lock_file, false)) continue;  // another window holds this folder
-#if defined(_WIN32)
-			// (a file held open cannot be deleted here; a window holds its own from the moment it makes it. Elsewhere it is
-			// made, then locked: the lock is kept, so that a window starting now does not get this folder)
-			probe.close();
-#endif
-			fs::remove_all(entry.path(), entry_ec);
-			continue;
-		}
-		if (!process_alive(pid)) fs::remove_all(entry.path(), entry_ec);
+		if (!fs::is_directory(fs::symlink_status(entry.path() / temp_marker, entry_ec))) continue;
+		FileLock probe;
+		if (probe.lock(path_join(full, L".lock"), false)) remove_temp_dir(entry.path(), probe);
 	}
 	return true;
 }
 
 void App::cleanup_temp_dir()
 {
-	temp_lock_.close();
 	if (temp_dir_.empty()) return;
-	std::error_code ec;
 #if defined(_WIN32)
-	std::filesystem::remove_all(temp_dir_, ec);
+	remove_temp_dir(temp_dir_, temp_lock_);
 #else
-	std::filesystem::remove_all(narrow(temp_dir_), ec);
+	remove_temp_dir(narrow(temp_dir_), temp_lock_);
 #endif
 }
 
@@ -482,7 +495,7 @@ void App::build_menu()
 		MenuRef rec = menu_new();
 		int shown = 0;
 		for (int i = 1; i <= 8; ++i) {
-			const std::string r = ini_.get("books", "recent" + std::to_string(i));
+			const std::string r = recent_book(i);
 			if (r.empty()) continue;
 			item(rec, cmd::RecentBook0 + i - 1, widen(r));
 			++shown;

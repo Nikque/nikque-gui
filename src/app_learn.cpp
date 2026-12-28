@@ -107,11 +107,11 @@ bool replaces_book_file(std::string_view commands)
 	return false;
 }
 
-std::wstring App::book_file() const
+std::wstring App::book_file(EngineKind k) const
 {
-	const char *sec = engine_section(kind_);
+	const char *sec = engine_section(k);
 	const std::string bk = ini_.get(sec, "book");
-	const std::wstring dir = engine_dir();
+	const std::wstring dir = engine_dir(k);
 	return bk.empty() ? path_join(dir, L"data\\book.dat") : absolute(dir, bk);
 }
 
@@ -632,9 +632,17 @@ void App::next_in_queue()
 		log(lang::t("learn.no_engine"));
 		return;
 	}
+	JobFiles files;
+	std::string command;
+	if (!prepare_book_commands(learn_queue_.front().command, &command, &files)) {
+		queue_running_ = false;
+		log(lang::t("err.book_save_conflict"));
+		stop_waiting_script(ScriptWait::Learn);
+		return;
+	}
 	LearnJob j = std::move(learn_queue_.front());
 	learn_queue_.pop_front();
-	start_learning_at(j.command, j.start, j.moves);
+	start_learning_at(command, j.start, j.moves, false, &files);
 }
 
 }  // namespace ng

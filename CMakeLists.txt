@@ -190,6 +190,9 @@ elseif(APPLE)
 endif()
 
 enable_testing()
+add_test(NAME mac_prepare COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tests/mac_prepare.cmake)
+add_test(NAME posix_cleanup COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tests/posix_cleanup.cmake)
+add_test(NAME save_permissions COMMAND ${CMAKE_COMMAND} -P ${CMAKE_SOURCE_DIR}/tests/save_permissions.cmake)
 # The games of the tests and a folder on another drive are in _test, which is not in the published sources: without
 # it the tests run on their own (rules and list: their own games; path: the temporary folder only).
 set(NG_GAMES)

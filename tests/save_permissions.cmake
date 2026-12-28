@@ -1,0 +1,12 @@
+# Windows でも別のファイルシステム向けのコピー処理の順を確認する。
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/app_tools.cpp" source)
+string(FIND "${source}" "::stat(narrow(to)" target)
+string(FIND "${source}" "::chmod(" direct)
+string(FIND "${source}" "move_file(from, to" rename)
+string(FIND "${source}" "::mkstemp(" create)
+string(FIND "${source}" "::fstat(" stat)
+string(FIND "${source}" "::fchmod(" mode)
+string(FIND "${source}" "move_file(part, to" move)
+if(target LESS 0 OR direct LESS target OR rename LESS direct OR create LESS rename OR source MATCHES "&& ::fchmod" OR stat LESS create OR mode LESS stat OR move LESS mode)
+    message(FATAL_ERROR "既存の保存先の権限を優先し、権限変更の失敗だけで保存を中止しないこと")
+endif()

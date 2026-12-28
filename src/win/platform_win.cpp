@@ -60,8 +60,14 @@ bool same_file(const std::wstring &a, const std::wstring &b)
 bool FileLock::lock(const std::wstring &path, bool create, bool temporary)
 {
 	close();
-	h_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | (temporary ? DELETE : 0), 0, nullptr, create ? OPEN_ALWAYS : OPEN_EXISTING,
-	                 FILE_ATTRIBUTE_HIDDEN | (temporary ? FILE_FLAG_DELETE_ON_CLOSE : 0), nullptr);
+	if (create && temporary) {
+		h_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE, 0, nullptr, CREATE_NEW,
+		                 FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_DELETE_ON_CLOSE, nullptr);
+		if (h_ != INVALID_HANDLE_VALUE) return true;
+		if (GetLastError() != ERROR_FILE_EXISTS) return false;
+	}
+	h_ = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, create && !temporary ? CREATE_NEW : OPEN_EXISTING,
+	                 FILE_ATTRIBUTE_HIDDEN | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 	return h_ != INVALID_HANDLE_VALUE;
 }
 

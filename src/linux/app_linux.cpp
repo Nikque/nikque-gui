@@ -470,6 +470,7 @@ int App::run(HINSTANCE, int)
 
 	if (!gfx_.init(hwnd_)) {
 		message(lang::t("err.d2d"), MB_ICONERROR);
+		cleanup_temp_dir();
 		return 1;
 	}
 	create_record_box();

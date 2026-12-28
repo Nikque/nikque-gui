@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 
 #include "../platform.h"
+#include "../posix/lock_publish.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -195,29 +196,44 @@ std::wstring temp_folder()
 	return t;
 }
 
+static bool same_lock_file(int fd, const std::string &name)
+{
+	struct stat held, there;
+	return ::fstat(fd, &held) == 0 && S_ISREG(held.st_mode) && ::lstat(name.c_str(), &there) == 0 &&
+	       held.st_dev == there.st_dev && held.st_ino == there.st_ino;
+}
+
 bool FileLock::lock(const std::wstring &path, bool create, bool temporary)
 {
 	close();
 	const std::string name = u8(path);
-	const int fd = ::open(name.c_str(), (create ? O_CREAT : 0) | O_RDWR | O_CLOEXEC, 0600);
+	const int flags = O_RDWR | O_CLOEXEC | O_NOFOLLOW;
+	int fd = create && temporary ? lock_before_publish(name) : -1;
+	const bool locked = fd >= 0;
+	// 他の窓がすでに公開した場合は既存の錠だけを開く。消えていても作り直さない。
+	if (create && !locked && (!temporary || errno != EEXIST))
+		fd = ::open(name.c_str(), flags | O_CREAT | O_EXCL, 0600);
+	const bool created = fd >= 0;
+	if (!create || (temporary && !created && errno == EEXIST)) fd = ::open(name.c_str(), flags);
 	if (fd < 0) return false;
 	// (locked, but no longer the file of that name: the one who held it has deleted it in between, and another may lock a
 	// new one there)
-	struct stat held, there;
-	if (::flock(fd, LOCK_EX | LOCK_NB) != 0 || ::fstat(fd, &held) != 0 || ::stat(name.c_str(), &there) != 0 ||
-	    held.st_dev != there.st_dev || held.st_ino != there.st_ino) {
+	if ((!locked && ::flock(fd, LOCK_EX | LOCK_NB) != 0) || !same_lock_file(fd, name)) {
 		::close(fd);
 		return false;
 	}
 	fd_ = fd;
-	if (temporary) path_ = path;
+	if (temporary && created) path_ = path;
 	return true;
 }
 
 void FileLock::close()
 {
 	if (fd_ >= 0) {
-		if (!path_.empty()) ::unlink(u8(path_).c_str());  // (while it is locked: nobody else has it)
+		if (!path_.empty()) {
+			const auto name = u8(path_);
+			if (same_lock_file(fd_, name)) ::unlink(name.c_str());
+		}
 		::close(fd_);
 	}
 	fd_ = -1;

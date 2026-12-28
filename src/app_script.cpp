@@ -6,6 +6,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <limits>
+#include <sstream>
 
 #include "app.h"
 #include "lang.h"
@@ -14,6 +15,53 @@
 namespace ng {
 
 namespace {
+
+struct EngineLine {
+	struct Word {
+		size_t a, b;  // cmd[a, b): the text (without its "...")
+		bool quoted;
+	};
+	std::vector<Word> ws;
+	size_t output = 0;
+	App::FileUse how = App::FileUse::Write;
+	bool book_export = false, book_output = false;
+
+	std::string word(const std::string &cmd, size_t k) const
+	{
+		return k < ws.size() ? cmd.substr(ws[k].a, ws[k].b - ws[k].a) : std::string();
+	}
+
+	bool parse(const std::string &cmd)
+	{
+		using FileUse = App::FileUse;
+		bool complete = true;
+		for (size_t at = 0; (at = cmd.find_first_not_of(" \t", at)) != std::string::npos;) {
+			const bool quoted = cmd[at] == '"';
+			const size_t b = quoted ? cmd.find('"', at + 1) : std::min(cmd.find_first_of(" \t", at), cmd.size());
+			if (b == std::string::npos) {
+				complete = false;
+				break;
+			}
+			ws.push_back({at + quoted, b, quoted});
+			at = b + quoted;
+		}
+		auto word_at = [&](size_t k) { return word(cmd, k); };
+		const std::string w0 = lower(word_at(0)), w1 = lower(word_at(1));
+		const bool book = w0 == "book" || w0 == "b", base = w0 == "base";
+		book_export = book && w1 == "export";
+		book_output = book_export || (book && (w1 == "save" || w1 == "extract"));
+		if (base && (w1 == "correct" || w1 == "complete")) output = 2, how = FileUse::Rewrite;
+		else if (base && (w1 == "convert" || w1 == "append" || w1 == "unique")) output = 3, how = FileUse::Rewrite;  // (added to)
+		else if (base && (w1 == "problem" || w1 == "tofen")) output = 4;
+		else if (w0 == "edaxify") output = 1, how = FileUse::Rewrite;
+		else if (book && w1 == "save") output = 2, how = FileUse::Direct;
+		else if (book_export) output = 2, how = FileUse::Replace;
+		else if (book && w1 == "extract") output = ws.size() > 3 && (lower(word_at(2)) == "all" || lower(word_at(2)) == "draw") ? 3 : 2, how = FileUse::Replace;
+		else if (book && (w1 == "deviate" || w1 == "deviate2" || w1 == "deviate3") && lower(word_at(4)) == "export") output = 5;
+		else if (w0 == "solve" || w0 == "select-hard" || w0 == "script-to-obf") output = 2, how = FileUse::Direct;
+		return complete;
+	}
+};
 
 constexpr int kMaxDepth = 4;  // scripts run from scripts, at most
 
@@ -128,6 +176,7 @@ bool App::script_waiting() const
 bool App::script_condition() const
 {
 	switch (script_wait_) {
+	case ScriptWait::Engine: return true;  // 再起動の結果が出るまで次の行を読まない。
 	case ScriptWait::Task: return task_busy_;
 	case ScriptWait::Learn: return learning_ || queue_running_;
 	case ScriptWait::Tool: return tool_busy_;
@@ -143,7 +192,7 @@ bool App::script_condition() const
 		if (!info) return true;
 		const bool book = !use_book_ || !eng_[0].alive || learning_ || info->book_done || info->book_failed;
 		const bool search = !eng_[1].alive || (info->search_done && info->search_level == level_);
-		return !(book && search) || (tab_ == Tab::Tree && tree_waiting());
+		return !(book && search) || (compare_ && cmp_busy_) || (tab_ == Tab::Tree && tree_waiting());
 	}
 	default: return false;
 	}
@@ -173,6 +222,48 @@ void App::pump_script()
 		}
 	}
 	if (script_.empty() && script_wait_ == ScriptWait::None) update_menu();
+}
+
+// 予約時は検査だけを行い、送信時の設定で再検査して一時ファイルを確保する。
+bool App::queued_book_conflict(const std::string &command)
+{
+	return !prepare_book_commands(command, nullptr, nullptr);
+}
+
+bool App::prepare_book_commands(const std::string &command, std::string *out, JobFiles *files)
+{
+	std::istringstream input(narrow(engine_text(command)));
+	std::string line, result;
+	while (std::getline(input, line)) {
+		if (line.ends_with('\r')) line.pop_back();
+		EngineLine p;
+		const bool complete = p.parse(line);
+		if (p.book_output && !complete) return false;
+		const bool writes = p.book_output && p.output < p.ws.size();
+		std::wstring target;
+		if (writes) {
+			target = absolute(engine_dir(), p.word(line, p.output));
+			if (!book_conflict(target, p.how == FileUse::Replace).empty()) return false;
+		}
+		if (!out) continue;
+		if (!result.empty()) result += '\n';
+		if (!writes) {
+			const auto text = engine_command(line);
+			if (!text) return false;
+			result += *text;
+			continue;
+		}
+		const auto &x = p.ws[p.output];
+		const auto name = engine_path_or_say(target, p.how, 0, files);
+		if (!name) return false;
+		if (p.book_export) (files ? files->moves : moves_after_job_).back().book_text = true;
+		const auto head = engine_command(line.substr(0, x.a - x.quoted));
+		const auto tail = engine_command(line.substr(x.b + x.quoted));
+		if (!head || !tail) return false;
+		result += *head + *name + *tail;
+	}
+	if (out) *out = std::move(result);
+	return true;
 }
 
 bool App::script_command(const std::string &line, int depth, std::wstring *error)
@@ -318,6 +409,8 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 			kind_ = k;
 			update_menu();
 			restart_engines();
+			if (book_saving_) wait(ScriptWait::Engine);
+			else if (!eng_[0].alive) return bad("learn.no_engine");
 		}
 		return true;
 	}
@@ -469,37 +562,20 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 	// engine, where it runs): it goes through the temporary folder, so that it is replaced only by a whole one, and it is
 	// not written by two jobs at the same time. Of the other commands, a file in "..." there is read, one not there is new.
 	auto for_engine = [&](const std::string &cmd, int role, std::string *out, JobFiles *files) -> const char * {
-		struct Word {
-			size_t a, b;  // cmd[a, b): the text (without its "...")
-			bool quoted;
-		};
-		std::vector<Word> ws;
-		for (size_t at = 0; (at = cmd.find_first_not_of(" \t", at)) != std::string::npos;) {
-			const bool quoted = cmd[at] == '"';
-			const size_t b = quoted ? cmd.find('"', at + 1) : std::min(cmd.find_first_of(" \t", at), cmd.size());
-			if (b == std::string::npos) return "script.bad_file";
-			ws.push_back({at + quoted, b, quoted});
-			at = b + quoted;
+		EngineLine parsed;
+		if (!parsed.parse(cmd)) return "script.bad_file";
+		const auto &ws = parsed.ws;
+		const auto output = parsed.output;
+		const auto how = parsed.how;
+		auto word = [&](size_t k) { return parsed.word(cmd, k); };
+		if (parsed.book_output && output < ws.size()) {
+			const auto target = ws[output].quoted ? path(word(output)) : absolute(engine_dir(), word(output));
+			if (!book_conflict(target, how == FileUse::Replace).empty()) return "err.book_save_conflict";
 		}
-		auto word = [&](size_t k) { return k < ws.size() ? cmd.substr(ws[k].a, ws[k].b - ws[k].a) : std::string(); };
-		const std::string w0 = lower(word(0)), w1 = lower(word(1));
-		const bool book = w0 == "book" || w0 == "b", base = w0 == "base";
-		const bool book_export = book && w1 == "export";
-		size_t output = 0;  // the word of the file written (0: not known)
-		FileUse how = FileUse::Write;
-		if (base && (w1 == "correct" || w1 == "complete")) output = 2, how = FileUse::Rewrite;
-		else if (base && (w1 == "convert" || w1 == "append" || w1 == "unique")) output = 3, how = FileUse::Rewrite;  // (added to)
-		else if (base && (w1 == "problem" || w1 == "tofen")) output = 4;
-		else if (w0 == "edaxify") output = 1, how = FileUse::Rewrite;
-		else if (book && w1 == "save") output = 2, how = FileUse::Direct;
-		else if (book_export) output = 2, how = FileUse::Replace;
-		else if (book && w1 == "extract") output = ws.size() > 3 && (word(2) == "all" || word(2) == "draw") ? 3 : 2, how = FileUse::Replace;
-		else if (book && (w1 == "deviate" || w1 == "deviate2" || w1 == "deviate3") && lower(word(4)) == "export") output = 5;
-		else if (w0 == "solve" || w0 == "select-hard" || w0 == "script-to-obf") output = 2, how = FileUse::Direct;
 		std::string r;
 		size_t i = 0;
 		for (size_t k = 0; k < ws.size(); ++k) {
-			const Word &x = ws[k];
+			const auto &x = ws[k];
 			const bool writes = output && k == output;
 			// (a name without "..." that the engine writes whole by itself, and every other one: given as it is)
 			if (!x.quoted && (!writes || how == FileUse::Direct)) continue;
@@ -515,7 +591,7 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 			const auto p = engine_path_or_say(f, use, role, files);
 			if (!p) return "script.bad_file";
 			if (moves.size() > before) {
-				moves.back().book_text = book_export;
+				moves.back().book_text = parsed.book_export;
 				moves.back().optional = !writes;
 			}
 			r += *text + *p;
@@ -533,6 +609,7 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 			if (!eng_[0].alive) return bad("learn.no_engine");
 			queue_running_ = true;
 			next_in_queue();
+			if (!queue_running_) return bad("err.book_save_conflict");
 			wait(ScriptWait::Learn);
 			return true;
 		}
@@ -541,6 +618,7 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		const auto command = engine_command(rest_after(line, 1));
 		if (!command) return bad("err.command_letters");
 		if (command->empty()) return bad("script.bad_word");
+		if (queued_book_conflict(*command)) return bad("err.book_save_conflict");
 		j.command = *command;
 		j.start = game_.start();
 		j.moves = moves_to_cursor();
@@ -627,7 +705,8 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 	if (c == "compare") {
 		bool v = compare_;
 		if (!on_off(&v)) return bad("script.on_off");
-		if (v != compare_) set_compare(v);
+		if (v != compare_ || (v && (!eng_[4].alive || !eng_[4].proc.running()))) set_compare(v);
+		if (v && !compare_) return bad("err.compare_start");
 		return true;
 	}
 	if (c == "savelog") {

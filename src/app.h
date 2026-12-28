@@ -698,7 +698,7 @@ public:
 		std::string text;
 	};
 	std::deque<ScriptLine> script_;
-	enum class ScriptWait { None, Task, Learn, Tool, Analysis, FindLine, BookLines, Game, Com, Reduce } script_wait_ = ScriptWait::None;
+	enum class ScriptWait { None, Engine, Task, Learn, Tool, Analysis, FindLine, BookLines, Game, Com, Reduce } script_wait_ = ScriptWait::None;
 	std::chrono::steady_clock::time_point script_until_{};
 	std::wstring script_dir_;  // relative names in a script are from its folder
 	bool script_quit_ = false;  // the window is closed by "quit" of a script
@@ -862,7 +862,7 @@ public:
 	void request_missing(std::string &out, const Position &p);
 	int missing_target() const;
 	bool missing_here() const;  // missing lines are listed, of the position shown
-	void switch_book(const std::wstring &path);
+	void switch_book(std::wstring path);
 	void export_missing();
 	bool write_missing(const std::wstring &file);  // the missing lines listed, as games, to `file` (said in the log)
 	void export_best();
@@ -886,7 +886,10 @@ public:
 	bool engine_has_setting(std::string_view key) const;  // the settings files of the engine give it a value
 	void send_learn_options();  // learn_options_commands() to the main engine (kept in learn_options_sent_)
 	// app_learn.cpp
-	std::wstring book_file() const;
+	std::wstring book_file() const { return book_file(kind_); }
+	std::wstring book_file(EngineKind k) const;
+	std::wstring book_conflict(const std::wstring &path, bool include_own = false) const;
+	std::string recent_book(int i) const;
 	std::wstring saved_base() const;  // the book name the engine names its files saved on the way after (".store", ...)
 	void learn_command(int id);
 	void start_learning(const std::string &command, JobFiles *files = nullptr);
@@ -894,6 +897,8 @@ public:
 	void start_learning_at(const std::string &command, const Position &start, const std::string &moves, bool keeps_book = false,
 	                       JobFiles *files = nullptr);
 	void queue_missing();
+	bool queued_book_conflict(const std::string &command);
+	bool prepare_book_commands(const std::string &command, std::string *out, JobFiles *files);
 	void next_in_queue();
 	void reduce_command();  // the menu: the window of X, Y and the position, then reduce_book
 	// book reduce X Y from the initial position or the position shown: the count is asked first (false: not asked)

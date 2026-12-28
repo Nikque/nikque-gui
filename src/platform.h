@@ -82,8 +82,8 @@ public:
 	FileLock(const FileLock &) = delete;
 	FileLock &operator=(const FileLock &) = delete;
 	~FileLock() { close(); }
-	// creates (when `create`) or opens `path` and locks it exclusively without waiting (false when held by another process)
-	// `temporary`: the file is deleted when the lock is let go
+	// 一時フォルダーの錠は新規作成に限る。掃除のときは既存の錠だけを開く。
+	// temporary のときは自分が新しく作ったファイルだけを解除時に消す。
 	bool lock(const std::wstring &path, bool create = true, bool temporary = false);
 	void close();
 	bool locked() const noexcept;

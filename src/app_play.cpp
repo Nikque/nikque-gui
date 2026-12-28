@@ -459,8 +459,14 @@ void App::set_compare(bool on)
 			}
 		}
 	}
-	update_menu();
 	compare_request();
+	if (!s.alive) compare_ = false;
+	if (!compare_) {
+		cmp_busy_ = cmp_accept_ = false;
+		cmp_marker_id_ = cmp_end_id_ = 0;
+		cache_.clear_partial_compare();
+	}
+	update_menu();
 	invalidate();
 }
 

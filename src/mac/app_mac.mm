@@ -500,11 +500,11 @@ int App::run(HINSTANCE, int)
 	@autoreleasepool {
 		[NSApplication sharedApplication];
 		NSApp.activationPolicy = NSApplicationActivationPolicyRegular;
+		if (!prepare()) return 1;
+
 		g_app_delegate = [[NgAppDelegate alloc] init];
 		g_app_delegate.app = this;
 		NSApp.delegate = g_app_delegate;
-
-		if (!prepare()) return 1;
 
 		const int w = ini_.get_int("window", "w", 1280, 400, 16000);
 		const int h = ini_.get_int("window", "h", 820, 300, 16000);
@@ -537,6 +537,7 @@ int App::run(HINSTANCE, int)
 
 		if (!gfx_.init(hwnd_)) {
 			message(lang::t("err.d2d"), MB_ICONERROR);
+			cleanup_temp_dir();
 			return 1;
 		}
 		create_record_box();
