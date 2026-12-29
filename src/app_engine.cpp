@@ -88,18 +88,37 @@ std::wstring App::engine_eval(EngineKind k) const
 }
 
 // 起動時にエンジン自身が読む二つの設定。ログを開くのは命令の受信より早い。
-// options の settings_parse_line と同じ区切りで読み、外部設定への再委任は断る。
-static bool safe_engine_settings(const App &app, const std::wstring &dir, const std::wstring &path)
+// options の settings_parse_line と同じ区切りで読み、option-file は 1 段だけたどる。
+static bool safe_engine_settings(App &app, const std::wstring &dir, const std::wstring &path, int depth = 0)
 {
 	std::error_code ec;
 #ifdef _WIN32
-	if (!std::filesystem::exists(path, ec)) return !ec;
+	const bool exists = std::filesystem::exists(path, ec);
 #else
-	if (!std::filesystem::exists(narrow(path), ec)) return !ec;
+	const bool exists = std::filesystem::exists(narrow(path), ec);
 #endif
-	if (!app.book_conflict(path, true).empty()) return false;
+	if (!exists) {
+		if (depth > 0) {
+			app.log(lang::f("log.engine_option_file_skip", {path}));
+			return true;
+		}
+		return !ec;
+	}
+	if (!app.book_conflict(path, true).empty()) {
+		if (depth > 0) {
+			app.log(lang::f("log.engine_option_file_skip", {path}));
+			return true;
+		}
+		return false;
+	}
 	std::string text;
-	if (!read_file(path, &text) || file_size(path) != text.size() || text.find('\0') != text.npos) return false;
+	if (!read_file(path, &text) || file_size(path) != text.size() || text.find('\0') != text.npos) {
+		if (depth > 0) {
+			app.log(lang::f("log.engine_option_file_skip", {path}));
+			return true;
+		}
+		return false;
+	}
 	for (size_t at = 0; at < text.size();) {
 		const auto end = std::min(text.find('\n', at), text.size());
 		auto line = text.substr(at, end - at);
@@ -110,6 +129,7 @@ static bool safe_engine_settings(const App &app, const std::wstring &dir, const 
 		}
 		for (char &c : line) if (c == '\t' || c == '\r' || c == '\v' || c == '\f') c = ' ';
 		line = trim(line.substr(0, line.find('#')));
+		if (line.empty() || line[0] == '%') continue;
 		auto split = line.find('=');
 		if (split == line.npos) split = line.rfind(' ');
 		std::string key;
@@ -119,17 +139,48 @@ static bool safe_engine_settings(const App &app, const std::wstring &dir, const 
 		}
 		if (key.ends_with('-')) key.pop_back();
 		if (key.starts_with("set-")) key.erase(0, 4);
-		if (key == "option-file" || key == "o") return false;
+		if (key == "option-file" || key == "o") {
+			if (split == line.npos) continue;
+			const auto value = trim(line.substr(split + 1));
+			if (value.empty()) continue;
+			const auto name = engine_text(value);
+			if (depth >= 1) {
+				app.log(lang::f("log.engine_option_file_depth", {name}));
+				continue;
+			}
+			if (acp(name) != value) {
+				app.log(lang::f("log.engine_option_file_skip", {name}));
+				continue;
+			}
+#ifdef _WIN32
+			if (!name.empty() && (name[0] == L'\\' || name[0] == L'/') && !is_full_path(name)) {
+				app.log(lang::f("log.engine_option_file_skip", {name}));
+				continue;
+			}
+#else
+			if (name.find(L'\\') != name.npos) {
+				app.log(lang::f("log.engine_option_file_skip", {name}));
+				continue;
+			}
+#endif
+			const auto next = is_full_path(name) ? name : path_join(dir, name);
+			if (!safe_engine_settings(app, dir, next, depth + 1)) return false;
+			continue;
+		}
 		if (!key.ends_with("-log-file") || split == line.npos) continue;
 		const auto value = trim(line.substr(split + 1));
 		if (value.empty()) continue;
 		const auto name = engine_text(value);
+		if (acp(name) != value) {
+			app.log(lang::f("log.engine_log_encoding", {path, widen(key)}));
+			continue;
+		}
 #ifdef _WIN32
 		if (!name.empty() && (name[0] == L'\\' || name[0] == L'/') && !is_full_path(name)) return false;
 #else
 		if (name.find(L'\\') != name.npos) return false;
 #endif
-		if (acp(name) != value || !app.book_conflict(is_full_path(name) ? name : path_join(dir, name), true).empty()) return false;
+		if (!app.book_conflict(is_full_path(name) ? name : path_join(dir, name), true).empty()) return false;
 	}
 	return true;
 }

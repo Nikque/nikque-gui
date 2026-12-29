@@ -1842,6 +1842,86 @@ static void test_script_failures()
 	}
 }
 
+// G21: つながらない共有の結果を 60 秒だけ覚え、その間も共有への書き込みは断り、ふつうの場所への書き込みは許す。
+static void test_unreachable_share_cache()
+{
+	struct CacheReset {
+		~CacheReset() {
+			set_unreachable_share_clock({});
+			reset_unreachable_share_cache();
+		}
+	} guard;
+	auto now = std::chrono::steady_clock::now();
+	set_unreachable_share_clock([&] { return now; });
+	reset_unreachable_share_cache();
+
+	auto a = make_app();
+	a->write_guard_.enable();
+	const auto root = path_join(a->temp_dir_, L"g21-share");
+	const auto out = path_join(root, L"ordinary.txt"), own = path_join(root, L"own.dat");
+	CHECK(make_dir(root) && write_file(own, "book"));
+	for (const char *sec : {"nikque", "newedax"}) a->ini_.set(sec, "dir", narrow(root));
+	const std::wstring lost = L"\\\\localhost\\nikque-gui-no-such-share\\book.dat";
+	a->kind_ = EngineKind::Nikque18;
+	a->ini_.set("nikque", "book", narrow(own));
+	a->ini_.set("newedax", "book", narrow(lost));
+
+	CHECK(unreachable_share_probe_count() == 0);
+	CHECK(a->book_conflict(out, true).empty());
+	CHECK(unreachable_share_probe_count() == 1);
+
+	// 59 秒の間は再照合せず、ふつうの場所への書き込みを許し、同じ共有への書き込みは断る。
+	now += std::chrono::seconds(59);
+	CHECK(a->book_conflict(out, true).empty() && WriteGuard::allows(out) && write_file(out, "ok"));
+	CHECK(unreachable_share_probe_count() == 1);
+	for (const std::wstring &target : {
+	         lost,
+	         std::wstring(L"\\\\localhost\\nikque-gui-no-such-share\\other.dat"),
+	         std::wstring(L"//LOCALHOST/NIKQUE-GUI-NO-SUCH-SHARE/other.dat"),
+	         std::wstring(L"\\\\?\\UNC\\localhost\\nikque-gui-no-such-share\\book.dat"),
+	     }) {
+		CHECK(!a->book_conflict(target, false).empty());
+		CHECK(!a->book_conflict(target, true).empty());
+	}
+	CHECK(unreachable_share_probe_count() == 1);
+
+	// 自分の book がつながらない共有にあっても同じ。
+	a->ini_.set("nikque", "book", narrow(lost));
+	a->ini_.set("newedax", "book", narrow(own));
+	CHECK(a->book_conflict(out, true).empty());
+	CHECK(!a->book_conflict(lost, false).empty());
+	CHECK(!a->book_conflict(L"\\\\localhost\\nikque-gui-no-such-share\\sub\\x.dat", false).empty());
+	CHECK(unreachable_share_probe_count() == 1);
+
+	// 60 秒経過後は再照合する。
+	now += std::chrono::seconds(1);
+	CHECK(a->book_conflict(out, true).empty());
+	CHECK(unreachable_share_probe_count() == 2);
+	CHECK(a->book_conflict(out, true).empty());
+	CHECK(unreachable_share_probe_count() == 2);
+
+	// G19: option-file 1 段・欠落・読めない・文字コード変換不能ログ先の直接確認（ハードリンク不要）。
+	a->kind_ = EngineKind::Newedax;
+	a->ini_.set("nikque", "book", narrow(own));
+	a->ini_.set("newedax", "book", narrow(path_join(root, L"other.dat")));
+	a->ini_.set("newedax", "exe", narrow(self));
+	a->ini_.set("newedax", "eval", narrow(self));
+	const auto cfg = path_join(root, L"edax.ini"), sub = path_join(root, L"sub.ini"), deep = path_join(root, L"deep.ini");
+	CHECK(write_file(sub, "ui-log-file = own.dat\n") && write_file(cfg, "option-file = sub.ini\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(sub, "ui-log-file = ok.log\n") && a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(deep, "ui-log-file = own.dat\n") && write_file(sub, "option-file = deep.ini\n"));
+	CHECK(a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(cfg, "o = nonexistent.ini\n") && a->engine_files_ok(EngineKind::Newedax));
+	a->log_.clear();
+	CHECK(write_file(cfg, "ui-log-file = \x81\x7f.log\n") && a->engine_files_ok(EngineKind::Newedax));
+	if (acp(engine_text("\x81\x7f.log")) != "\x81\x7f.log")
+		CHECK(logged(*a, lang::f("log.engine_log_encoding", {cfg, L"ui-log-file"})));
+	DeleteFileW(deep.c_str());
+	DeleteFileW(sub.c_str());
+	DeleteFileW(cfg.c_str());
+}
+
 // 守りが断りすぎない事：book の置き場が使えない時や、日本語と空白の道でも、ほかの保存は働く。
 static void test_book_guard_not_too_strict()
 {
@@ -1979,6 +2059,35 @@ static void test_book_and_compare()
 	CHECK(write_file(config, "set UI_LOG_FILE = alias.dat\n"));
 	CHECK(!a->engine_files_ok(EngineKind::Newedax));
 	CHECK(write_file(config, "ui-log-file = ordinary.log\n") && a->engine_files_ok(EngineKind::Newedax));
+	// G19: option-file は 1 段だけたどり、無い・読めない先や文字コードに直せないログ先は警告だけで起動する。
+	const auto sub_opt = path_join(heath, L"sub.ini");
+	const auto deep_opt = path_join(heath, L"deep.ini");
+	CHECK(write_file(sub_opt, "ui-log-file = alias.dat\n"));
+	CHECK(write_file(config, "option-file = sub.ini\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(sub_opt, "ui-log-file = ordinary.log\n"));
+	CHECK(a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(deep_opt, "ui-log-file = alias.dat\n"));
+	CHECK(write_file(sub_opt, "option-file = deep.ini\n"));
+	a->log_.clear();
+	CHECK(a->engine_files_ok(EngineKind::Newedax));
+	CHECK(logged(*a, lang::f("log.engine_option_file_depth", {L"deep.ini"})));
+	CHECK(write_file(config, "o = missing-opt.ini\n"));
+	a->log_.clear();
+	CHECK(a->engine_files_ok(EngineKind::Newedax));
+	CHECK(logged(*a, lang::f("log.engine_option_file_skip", {path_join(heath, L"missing-opt.ini")})));
+	CHECK(write_file(sub_opt, std::string_view("a\0b", 3)));
+	CHECK(write_file(config, "option-file = sub.ini\n"));
+	a->log_.clear();
+	CHECK(a->engine_files_ok(EngineKind::Newedax));
+	CHECK(logged(*a, lang::f("log.engine_option_file_skip", {sub_opt})));
+	CHECK(write_file(config, "ui-log-file = \x81\x7f.log\n"));
+	a->log_.clear();
+	CHECK(a->engine_files_ok(EngineKind::Newedax));
+	if (acp(engine_text("\x81\x7f.log")) != "\x81\x7f.log")
+		CHECK(logged(*a, lang::f("log.engine_log_encoding", {config, L"ui-log-file"})));
+	CHECK(DeleteFileW(deep_opt.c_str()));
+	CHECK(DeleteFileW(sub_opt.c_str()));
 	CHECK(DeleteFileW(config.c_str()));
 	// GUI 自身の書き込みの道。
 	CHECK(!a->script_command("screenshot " + narrow(original), 1, &err));
@@ -6111,6 +6220,8 @@ int main(int argc, char **argv)
 	test_script_failures();
 	test_book_and_compare();
 	test_book_guard_not_too_strict();
+	std::printf("%s\n", "test_unreachable_share_cache");
+	test_unreachable_share_cache();
 	test_close_waits_for_save();
 	std::printf("%s\n", "test_save_failed");
 	test_save_failed();

@@ -1084,5 +1084,9 @@ void draw_log(App &app);
 // app_play.cpp
 bool play_timer(App &app, UINT_PTR id);
 std::wstring play_bar_text(const App &app);
+// app_tools.cpp (unreachable network share cache)
+void reset_unreachable_share_cache();
+void set_unreachable_share_clock(std::function<std::chrono::steady_clock::time_point()> clock);
+size_t unreachable_share_probe_count();
 
 }  // namespace ng

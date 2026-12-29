@@ -3,18 +3,13 @@
 // book learning, and the file dialogs.
 #include "platform.h"
 
+#include <atomic>
+#include <chrono>
 #include <cwctype>
 #include <filesystem>
+#include <mutex>
+#include <unordered_map>
 #include <utility>
-#if defined(_WIN32)
-#include <aclapi.h>
-#else
-#include <cerrno>
-#include <cstdlib>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
-
 #if defined(_WIN32)
 #include <aclapi.h>
 #else
@@ -91,7 +86,11 @@ void remove_empty_dir(const std::wstring &dir)
 {
 	if (dir.empty() || !WriteGuard::allows(dir)) return;
 	std::error_code ec;
+#if defined(_WIN32)
 	std::filesystem::remove(dir, ec);
+#else
+	std::filesystem::remove(narrow(dir), ec);
+#endif
 }
 
 bool is_wthor_ext(std::wstring_view ext)
@@ -141,7 +140,109 @@ bool prepare_wthor_players(const std::wstring &path, size_t slash, const std::ws
 	return true;
 }
 
+std::mutex g_share_cache_mutex;
+std::unordered_map<std::wstring, std::chrono::steady_clock::time_point> g_unreachable_shares;
+std::function<std::chrono::steady_clock::time_point()> g_share_clock;
+std::atomic<size_t> g_share_probes{0};
+
+#ifdef _WIN32
+constexpr auto kUnreachableShareTtl = std::chrono::seconds(60);
+
+std::chrono::steady_clock::time_point share_now()
+{
+	std::function<std::chrono::steady_clock::time_point()> clock;
+	{
+		std::lock_guard<std::mutex> lock(g_share_cache_mutex);
+		clock = g_share_clock;
+	}
+	return clock ? clock() : std::chrono::steady_clock::now();
+}
+
+// UNC 共有の根（\\host\share）を小文字で取り出す。共有でなければ空。
+std::wstring unc_share_key(const std::wstring &name)
+{
+	auto is_sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+	size_t i = 0;
+	if (name.size() >= 8 && is_sep(name[0]) && is_sep(name[1]) && name[2] == L'?' && is_sep(name[3]) &&
+	    std::towlower(name[4]) == L'u' && std::towlower(name[5]) == L'n' && std::towlower(name[6]) == L'c' && is_sep(name[7])) {
+		i = 8;
+	} else if (name.size() >= 3 && is_sep(name[0]) && is_sep(name[1]) && name[2] != L'?' && name[2] != L'.' && !is_sep(name[2])) {
+		i = 2;
+	} else {
+		return {};
+	}
+	const size_t host_start = i;
+	while (i < name.size() && !is_sep(name[i])) ++i;
+	if (i == host_start || i >= name.size()) return {};
+	const size_t host_end = i;
+	while (i < name.size() && is_sep(name[i])) ++i;
+	const size_t share_start = i;
+	while (i < name.size() && !is_sep(name[i])) ++i;
+	if (i == share_start) return {};
+	const size_t share_end = i;
+	std::wstring key = L"\\\\";
+	key.reserve(2 + (host_end - host_start) + 1 + (share_end - share_start));
+	for (size_t k = host_start; k < host_end; ++k) key.push_back(static_cast<wchar_t>(std::towlower(name[k])));
+	key.push_back(L'\\');
+	for (size_t k = share_start; k < share_end; ++k) key.push_back(static_cast<wchar_t>(std::towlower(name[k])));
+	return key;
+}
+
+bool is_unreachable_share_cached(const std::wstring &share_key)
+{
+	const auto now = share_now();
+	std::lock_guard<std::mutex> lock(g_share_cache_mutex);
+	const auto it = g_unreachable_shares.find(share_key);
+	if (it == g_unreachable_shares.end()) return false;
+	if (now - it->second < kUnreachableShareTtl) return true;
+	g_unreachable_shares.erase(it);
+	return false;
+}
+
+void remember_unreachable_share(const std::wstring &share_key)
+{
+	const auto now = share_now();
+	std::lock_guard<std::mutex> lock(g_share_cache_mutex);
+	for (auto it = g_unreachable_shares.begin(); it != g_unreachable_shares.end();) {
+		if (now - it->second >= kUnreachableShareTtl) it = g_unreachable_shares.erase(it);
+		else ++it;
+	}
+	g_unreachable_shares[share_key] = now;
+}
+
+// 共有に届くか 1 度だけ確かめ、届かない結果を 60 秒だけ覚える。
+bool probe_unc_share(const std::wstring &share_key)
+{
+	if (is_unreachable_share_cached(share_key)) return false;
+	g_share_probes.fetch_add(1, std::memory_order_relaxed);
+	const std::wstring root = share_key + L'\\';
+	if (GetFileAttributesW(root.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+	const DWORD err = GetLastError();
+	if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION) return true;
+	remember_unreachable_share(share_key);
+	return false;
+}
+#endif
+
 }  // namespace
+
+void reset_unreachable_share_cache()
+{
+	std::lock_guard<std::mutex> lock(g_share_cache_mutex);
+	g_unreachable_shares.clear();
+	g_share_probes.store(0, std::memory_order_relaxed);
+}
+
+void set_unreachable_share_clock(std::function<std::chrono::steady_clock::time_point()> clock)
+{
+	std::lock_guard<std::mutex> lock(g_share_cache_mutex);
+	g_share_clock = std::move(clock);
+}
+
+size_t unreachable_share_probe_count()
+{
+	return g_share_probes.load(std::memory_order_relaxed);
+}
 
 std::wstring App::book_conflict(const std::wstring &path, bool include_own) const
 {
@@ -154,6 +255,7 @@ std::wstring App::book_conflict(const std::wstring &path, bool include_own) cons
 		if (name.starts_with(L"\\\\.\\") || name.find(L':', drive + 2) != name.npos ||
 		    (name.size() > drive + 1 && name[drive + 1] == L':' &&
 		     (name.size() == drive + 2 || (name[drive + 2] != L'\\' && name[drive + 2] != L'/')))) return false;
+		if (const auto share = unc_share_key(name); !share.empty() && !probe_unc_share(share)) return false;
 		const fs::path p(name);
 #else
 		const fs::path p(narrow(name));
@@ -186,7 +288,12 @@ std::wstring App::book_conflict(const std::wstring &path, bool include_own) cons
 			}
 		}
 		real = fs::weakly_canonical(p, ec);
-		return !ec && !real.empty();
+		if (ec || real.empty()) return false;
+#ifdef _WIN32
+		if (const auto real_share = unc_share_key(real.native()); !real_share.empty() && is_unreachable_share_cached(real_share))
+			return false;
+#endif
+		return true;
 	};
 	const auto other = other_kind();
 	fs::path target;
@@ -235,6 +342,7 @@ bool App::engine_aux_conflict(const std::wstring &file, bool book) const
 {
 	namespace fs = std::filesystem;
 #ifdef _WIN32
+	if (const auto share = unc_share_key(file); !share.empty() && !probe_unc_share(share)) return true;
 	const fs::path path(file);
 #else
 	const fs::path path(narrow(file));

@@ -717,3 +717,6 @@ err.other_book=此文件是 {0} 的 book。学习或退出时可能覆盖它，�
 ask.other_book=选择其他文件吗？
 err.book_save_conflict=不能覆盖其他引擎的 book。
 err.compare_start=无法启动比较引擎。
+log.engine_option_file_skip=警告：找不到或无法读取设置中的 option-file（仍将继续启动）：{0}
+log.engine_option_file_depth=警告：未检查嵌套的 option-file（仍将继续启动）：{0}
+log.engine_log_encoding=警告：设置中的日志输出路径无法转换为当前编码（仍将继续启动）：{0}（{1}）

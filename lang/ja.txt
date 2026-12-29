@@ -717,3 +717,6 @@ err.other_book={0} の book と同じファイルです。学習後や終了時�
 ask.other_book=別のファイルを選びますか？
 err.book_save_conflict=ほかのエンジンの book には保存できません。
 err.compare_start=比較用エンジンを起動できませんでした。
+log.engine_option_file_skip=警告：設定の option-file が見つからないか読めませんでした（そのまま起動します）：{0}
+log.engine_option_file_depth=警告：option-file の先の option-file は確認していません（そのまま起動します）：{0}
+log.engine_log_encoding=警告：設定のログ出力先を現在の文字コードに変換できませんでした（そのまま起動します）：{0}（{1}）
