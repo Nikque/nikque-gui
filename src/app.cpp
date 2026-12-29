@@ -144,8 +144,9 @@ static void remove_temp_dir(const std::filesystem::path &dir, FileLock &lock)
 		for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
 			if (it->path() == marker || it->path() == key) continue;
 			remove_temp_tree(it->path());
-			if (fs::exists(it->path(), ec)) { owned = false; break; }
-			if (ec) break;
+			const auto st = fs::symlink_status(it->path(), ec);
+			if (st.type() != fs::file_type::not_found) { owned = false; break; }
+			ec.clear();
 		}
 		owned = owned && !ec && remove_checked(marker, ec);
 	}

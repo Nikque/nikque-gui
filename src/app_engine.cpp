@@ -87,6 +87,62 @@ std::wstring App::engine_eval(EngineKind k) const
 	return ev.empty() ? path_join(engine_dir(k), L"data\\eval.dat") : absolute(engine_dir(k), ev);
 }
 
+// エンジンが設定ファイルで開く名前を、作業フォルダー dir 基準の実際の道へ解く。解けない形は空。
+static std::optional<std::wstring> resolve_engine_path(const std::wstring &dir, const std::wstring &name)
+{
+	if (name.empty()) return std::nullopt;
+#ifdef _WIN32
+	const auto is_drive = [](wchar_t c) { return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z'); };
+	const auto is_sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+	// ドライブ相対（例: C:sub.ini）はプロセスごとのカレントドライブに依存するため解けない。
+	if (name.size() >= 2 && name[1] == L':') {
+		if (name.size() >= 3 && is_drive(name[0]) && is_sep(name[2])) return name;
+		return std::nullopt;
+	}
+	// 共有パス（\\host\share や //host/share）はそのまま。
+	if (name.size() >= 2 && is_sep(name[0]) && is_sep(name[1])) return name;
+	// ドライブの根からの相対（\sub.ini、/sub.ini）は、エンジンと同じく dir のドライブ（または共有）の根へ解く。
+	if (is_sep(name[0])) {
+		if (dir.size() >= 3 && is_sep(dir[0]) && is_sep(dir[1]) && dir[2] != L'?' && dir[2] != L'.') {
+			size_t i = 2;
+			while (i < dir.size() && !is_sep(dir[i])) ++i;
+			while (i < dir.size() && is_sep(dir[i])) ++i;
+			const size_t share_start = i;
+			while (i < dir.size() && !is_sep(dir[i])) ++i;
+			if (i > share_start) return dir.substr(0, i) + name;
+			return std::nullopt;
+		}
+		const auto root = std::filesystem::path(dir).root_name().wstring();
+		if (root.empty()) return std::nullopt;
+		return root + name;
+	}
+	return path_join(dir, name);
+#else
+	if (is_full_path(name)) return name;
+	if (dir.empty()) return name;
+	return dir.back() == L'/' ? dir + name : dir + L"/" + name;
+#endif
+}
+
+// ログ先が book の途中保存・一時ファイルそのものかどうかも調べる。
+static bool conflicts_with_book_aux_file(const App &app, const std::wstring &target)
+{
+	const std::wstring leaf = file_name(target);
+	const std::wstring dir_prefix = target.substr(0, target.size() - leaf.size());
+	for (size_t dot = leaf.find(L'.'); dot != std::wstring::npos; dot = leaf.find(L'.', dot + 1)) {
+		if (dot == 0) continue;
+		const std::string suffix = lower(narrow(leaf.substr(dot)));
+		if (suffix.starts_with(".tmp.") || suffix.starts_with(".saving.") || suffix.starts_with(".writing") ||
+		    suffix.find(".tmp.") != suffix.npos || suffix.starts_with(".store") || suffix == ".mrg" ||
+		    suffix.starts_with(".learn") || suffix.starts_with(".play") || suffix.starts_with(".dev") ||
+		    suffix.starts_with(".leaf") || suffix.starts_with(".fill") || suffix == ".gam" || suffix == ".dep" ||
+		    suffix == ".lexp" || suffix == ".err" || suffix == ".enh" || suffix == ".ext" || suffix == ".exh") {
+			if (!app.book_conflict(dir_prefix + leaf.substr(0, dot), true).empty()) return true;
+		}
+	}
+	return false;
+}
+
 // 起動時にエンジン自身が読む二つの設定。ログを開くのは命令の受信より早い。
 // options の settings_parse_line と同じ区切りで読み、option-file は 1 段だけたどる。
 static bool safe_engine_settings(App &app, const std::wstring &dir, const std::wstring &path, int depth = 0)
@@ -97,28 +153,22 @@ static bool safe_engine_settings(App &app, const std::wstring &dir, const std::w
 #else
 	const bool exists = std::filesystem::exists(narrow(path), ec);
 #endif
+	if (ec) return false;
 	if (!exists) {
 		if (depth > 0) {
 			app.log(lang::f("log.engine_option_file_skip", {path}));
 			return true;
 		}
-		return !ec;
+		return true;
 	}
-	if (!app.book_conflict(path, true).empty()) {
-		if (depth > 0) {
-			app.log(lang::f("log.engine_option_file_skip", {path}));
-			return true;
-		}
-		return false;
-	}
+	if (!app.book_conflict(path, true).empty()) return false;
 	std::string text;
-	if (!read_file(path, &text) || file_size(path) != text.size() || text.find('\0') != text.npos) {
-		if (depth > 0) {
-			app.log(lang::f("log.engine_option_file_skip", {path}));
-			return true;
-		}
-		return false;
-	}
+	if (!read_file(path, &text) || file_size(path) != text.size()) return false;
+#ifdef _WIN32
+	// Windows のエンジンはテキストモード（"r"）のため、最初の Ctrl-Z (0x1A) までしか読まない。
+	if (const auto eof = text.find('\x1a'); eof != text.npos) text.resize(eof);
+#endif
+	if (text.find('\0') != text.npos) return false;
 	for (size_t at = 0; at < text.size();) {
 		const auto end = std::min(text.find('\n', at), text.size());
 		auto line = text.substr(at, end - at);
@@ -143,44 +193,33 @@ static bool safe_engine_settings(App &app, const std::wstring &dir, const std::w
 			if (split == line.npos) continue;
 			const auto value = trim(line.substr(split + 1));
 			if (value.empty()) continue;
-			const auto name = engine_text(value);
+			const auto decoded = decode_text(value, engine_code_page());
+			const auto name = decoded ? *decoded : engine_text(value);
 			if (depth >= 1) {
 				app.log(lang::f("log.engine_option_file_depth", {name}));
 				continue;
 			}
-			if (acp(name) != value) {
-				app.log(lang::f("log.engine_option_file_skip", {name}));
-				continue;
-			}
-#ifdef _WIN32
-			if (!name.empty() && (name[0] == L'\\' || name[0] == L'/') && !is_full_path(name)) {
-				app.log(lang::f("log.engine_option_file_skip", {name}));
-				continue;
-			}
-#else
-			if (name.find(L'\\') != name.npos) {
-				app.log(lang::f("log.engine_option_file_skip", {name}));
-				continue;
-			}
+#ifndef _WIN32
+			if (!decoded) return false;
 #endif
-			const auto next = is_full_path(name) ? name : path_join(dir, name);
-			if (!safe_engine_settings(app, dir, next, depth + 1)) return false;
+			const auto next = resolve_engine_path(dir, name);
+			if (!next) return false;
+			if (!safe_engine_settings(app, dir, *next, depth + 1)) return false;
 			continue;
 		}
 		if (!key.ends_with("-log-file") || split == line.npos) continue;
 		const auto value = trim(line.substr(split + 1));
 		if (value.empty()) continue;
-		const auto name = engine_text(value);
-		if (acp(name) != value) {
-			app.log(lang::f("log.engine_log_encoding", {path, widen(key)}));
-			continue;
-		}
-#ifdef _WIN32
-		if (!name.empty() && (name[0] == L'\\' || name[0] == L'/') && !is_full_path(name)) return false;
-#else
-		if (name.find(L'\\') != name.npos) return false;
+		const auto decoded = decode_text(value, engine_code_page());
+		const auto name = decoded ? *decoded : engine_text(value);
+#ifndef _WIN32
+		if (!decoded) return false;
 #endif
-		if (!app.book_conflict(is_full_path(name) ? name : path_join(dir, name), true).empty()) return false;
+		if (!decoded) app.log(lang::f("log.engine_log_encoding", {path, widen(key)}));
+		const auto target = resolve_engine_path(dir, name);
+		if (!target) return false;
+		if (!app.book_conflict(*target, true).empty() || app.engine_aux_conflict(*target, false) ||
+		    conflicts_with_book_aux_file(app, *target)) return false;
 	}
 	return true;
 }

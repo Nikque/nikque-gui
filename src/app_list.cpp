@@ -479,9 +479,9 @@ void App::list_book_written(bool add, bool ok, bool empty)
 	const Position start = list_book_start_;
 	run_task(lang::t("menu.list.book"), [this, nl, file, add, limit, start, empty](ng::stop_token st) -> std::function<void()> {
 		const ListReadStats r = read_list(file, *nl, st, start);
-		delete_file(file);
 		const bool cancelled = r.cancelled, failed = r.failed || (!r.opened && !empty);
 		return [this, nl, file, add, limit, cancelled, failed] {
+			delete_file(file);
 			if (cancelled) {  // (the parts read in on threads stop half way each: nothing is added)
 				log(lang::t("task.cancelled"));
 				return;

@@ -714,6 +714,7 @@ kept.save_failed=无法保存书签：{0}
 status.copy_failed=无法复制到剪贴板
 config.save_failed=无法保存设置：{0}
 err.other_book=此文件是 {0} 的 book。学习或退出时可能覆盖它，因此不能用作保存位置。即使只想读取，也请先用其他名称复制，再打开副本。\n{1}
+err.book_path_unknown=无法确认此文件路径（例如共享文件夹无法连接、链接目标不存在或缺少权限），为安全起见已拒绝保存或使用。\n{0}
 ask.other_book=选择其他文件吗？
 err.book_save_conflict=不能覆盖其他引擎的 book。
 err.compare_start=无法启动比较引擎。

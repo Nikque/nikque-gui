@@ -11,7 +11,13 @@ namespace ng {
 
 std::wstring path_join(const std::wstring &dir, std::wstring_view rel) { return dir + L"\\" + std::wstring(rel); }
 
-bool is_full_path(std::wstring_view w) { return w.size() >= 2 && (w[1] == L':' || (w[0] == L'\\' && w[1] == L'\\')); }
+bool is_full_path(std::wstring_view w)
+{
+	auto is_sep = [](wchar_t c) { return c == L'\\' || c == L'/'; };
+	auto is_drive = [](wchar_t c) { return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z'); };
+	return (w.size() >= 3 && is_drive(w[0]) && w[1] == L':' && is_sep(w[2])) ||
+	       (w.size() >= 2 && is_sep(w[0]) && is_sep(w[1]));
+}
 
 FILE *open_file(const std::wstring &path, const wchar_t *mode)
 {
@@ -23,9 +29,9 @@ FILE *open_file(const std::wstring &path, const wchar_t *mode)
 
 bool delete_file(const std::wstring &path) { return WriteGuard::allows(path) && DeleteFileW(path.c_str()) != 0; }
 
-bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allowed)
+bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allowed, bool allow_own_book)
 {
-	if (!WriteGuard::allows(from) || !WriteGuard::allows(to)) return false;
+	if (!WriteGuard::allows(from) || !WriteGuard::allows(to, allow_own_book)) return false;
 	return MoveFileExW(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | (copy_allowed ? MOVEFILE_COPY_ALLOWED : 0)) != 0;
 }
 

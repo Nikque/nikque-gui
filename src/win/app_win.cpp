@@ -50,13 +50,17 @@ int App::run(HINSTANCE inst, int show)
 	const int h = ini_.get_int("window", "h", MulDiv(820, sdpi, 96), 300, 16000);
 	CreateWindowExW(0, wc.lpszClassName, lang::t("app.title").c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT,
 	                CW_USEDEFAULT, w, h, nullptr, nullptr, inst, this);
-	if (!hwnd_) return 1;
+	if (!hwnd_) {
+		cleanup_temp_dir();
+		return 1;
+	}
 	if (x != CW_USEDEFAULT && y != CW_USEDEFAULT) {
 		RECT r{x, y, x + w, y + h};
 		if (MonitorFromRect(&r, MONITOR_DEFAULTTONULL)) SetWindowPos(hwnd_, nullptr, x, y, w, h, SWP_NOZORDER);
 	}
 	if (!gfx_.init(hwnd_)) {
 		message(lang::t("err.d2d"), MB_ICONERROR);
+		cleanup_temp_dir();
 		return 1;
 	}
 	DragAcceptFiles(hwnd_, TRUE);

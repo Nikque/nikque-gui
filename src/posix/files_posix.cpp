@@ -46,9 +46,9 @@ FILE *open_file(const std::wstring &path, const wchar_t *mode)
 
 bool delete_file(const std::wstring &path) { return WriteGuard::allows(path) && ::unlink(u8(path).c_str()) == 0; }
 
-bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allowed)
+bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allowed, bool allow_own_book)
 {
-	if (!WriteGuard::allows(from) || !WriteGuard::allows(to)) return false;
+	if (!WriteGuard::allows(from) || !WriteGuard::allows(to, allow_own_book)) return false;
 	const std::string a = u8(from), b = u8(to);
 	if (::rename(a.c_str(), b.c_str()) == 0) return true;
 	if (errno != EXDEV || !copy_allowed) return false;
@@ -58,7 +58,7 @@ bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allow
 	std::error_code ec;
 	if (!WriteGuard::allows(widen(part))) return false;
 	std::filesystem::copy_file(a, part, std::filesystem::copy_options::overwrite_existing, ec);
-	if (ec || !move_file(widen(part), to, false)) {
+	if (ec || !move_file(widen(part), to, false, allow_own_book)) {
 		delete_file(widen(part));
 		return false;
 	}
@@ -184,12 +184,16 @@ bool FileLock::lock(const std::wstring &path, bool create, bool temporary)
 	if (fd < 0) return false;
 	// (locked, but no longer the file of that name: the one who held it has deleted it in between, and another may lock a
 	// new one there)
-	if ((!locked && ::flock(fd, LOCK_EX | LOCK_NB) != 0) || !same_lock_file(fd, name)) {
+	const bool got_lock = locked || ::flock(fd, LOCK_EX | LOCK_NB) == 0;
+	const int lock_err = got_lock ? 0 : errno;
+	if (!got_lock || !same_lock_file(fd, name)) {
+		if (created && (got_lock || (lock_err != EWOULDBLOCK && lock_err != EAGAIN)) && same_lock_file(fd, name))
+			delete_file(path);
 		::close(fd);
 		return false;
 	}
 	fd_ = fd;
-	if (temporary && created) path_ = path;
+	if (temporary) path_ = path;
 	return true;
 }
 

@@ -15,6 +15,7 @@
 #else
 #include <cerrno>
 #include <cstdlib>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -210,17 +211,55 @@ void remember_unreachable_share(const std::wstring &share_key)
 	g_unreachable_shares[share_key] = now;
 }
 
-// 共有に届くか 1 度だけ確かめ、届かない結果を 60 秒だけ覚える。
-bool probe_unc_share(const std::wstring &share_key)
+void forget_unreachable_share(const std::wstring &share_key)
 {
-	if (is_unreachable_share_cached(share_key)) return false;
+	std::lock_guard<std::mutex> lock(g_share_cache_mutex);
+	g_unreachable_shares.erase(share_key);
+}
+
+// 共有に届くか確かめ、届かない結果を 60 秒だけ覚える。保存先の側など use_cache=false の時は覚えだけで断らない。
+bool probe_unc_share(const std::wstring &share_key, bool use_cache = true)
+{
+	if (use_cache && is_unreachable_share_cached(share_key)) return false;
 	g_share_probes.fetch_add(1, std::memory_order_relaxed);
 	const std::wstring root = share_key + L'\\';
-	if (GetFileAttributesW(root.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+	if (GetFileAttributesW(root.c_str()) != INVALID_FILE_ATTRIBUTES) {
+		forget_unreachable_share(share_key);
+		return true;
+	}
 	const DWORD err = GetLastError();
-	if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION) return true;
+	if (err == ERROR_ACCESS_DENIED || err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION) {
+		forget_unreachable_share(share_key);
+		return true;
+	}
 	remember_unreachable_share(share_key);
 	return false;
+}
+#endif
+
+#ifdef _WIN32
+// \\?\ 以外の Windows パスは作成時に各要素末尾の '.' と半角空白が削られる。
+std::optional<std::filesystem::path> normalize_win_components(const std::wstring &name)
+{
+	namespace fs = std::filesystem;
+	if (name.starts_with(L"\\\\?\\")) return fs::path(name);
+	fs::path in(name), out;
+	const auto root_name = in.root_name();
+	const auto root_dir = in.root_directory();
+	if (!root_name.empty()) out /= root_name;
+	if (!root_dir.empty()) out /= root_dir;
+	for (const auto &part : in.relative_path()) {
+		std::wstring s = part.wstring();
+		if (s != L"." && s != L"..") {
+			while (!s.empty() && (s.back() == L'.' || s.back() == L' ')) s.pop_back();
+			if (s.empty()) {
+				if (!part.empty()) return std::nullopt;
+				continue;
+			}
+		}
+		out /= s;
+	}
+	return out;
 }
 #endif
 
@@ -244,56 +283,105 @@ size_t unreachable_share_probe_count()
 	return g_share_probes.load(std::memory_order_relaxed);
 }
 
+#ifdef _WIN32
+namespace {
+std::mutex g_acl_probe_mutex;
+std::function<std::optional<bool>(const std::wstring &)> g_acl_probe;
+}  // namespace
+
+void set_volume_acl_probe(std::function<std::optional<bool>(const std::wstring &)> probe)
+{
+	std::lock_guard<std::mutex> lock(g_acl_probe_mutex);
+	g_acl_probe = std::move(probe);
+}
+
+bool volume_supports_acls(const std::wstring &path)
+{
+	std::function<std::optional<bool>(const std::wstring &)> probe;
+	{
+		std::lock_guard<std::mutex> lock(g_acl_probe_mutex);
+		probe = g_acl_probe;
+	}
+	if (probe) {
+		if (const auto forced = probe(path)) return *forced;
+	}
+	if (path.empty()) return true;
+	std::wstring volume(std::max<size_t>(MAX_PATH, path.size() + 2), L'\0');
+	if (!GetVolumePathNameW(path.c_str(), volume.data(), static_cast<DWORD>(volume.size()))) return true;
+	DWORD fs_flags = 0;
+	if (!GetVolumeInformationW(volume.c_str(), nullptr, 0, nullptr, nullptr, &fs_flags, nullptr, 0)) return true;
+	return (fs_flags & FILE_PERSISTENT_ACLS) != 0;
+}
+#endif
+
 std::wstring App::book_conflict(const std::wstring &path, bool include_own) const
 {
 	namespace fs = std::filesystem;
+	enum class ResolveKind { Ok, DetachedDrive, UnreachableShare, Failed };
 	// 存在しない名前だけは親を解決して比較する。権限不足や壊れたリンクを新規扱いにしない。
-	auto resolve = [](const std::wstring &name, fs::path &real, bool &exists) {
-		if (name.empty() || name.find(L'\0') != name.npos) return false;
+	auto resolve = [](const std::wstring &name, fs::path &real, bool &exists, bool use_share_cache) -> ResolveKind {
+		if (name.empty() || name.find(L'\0') != name.npos) return ResolveKind::Failed;
 #ifdef _WIN32
 		const size_t drive = name.starts_with(L"\\\\?\\") ? 4 : 0;
 		if (name.starts_with(L"\\\\.\\") || name.find(L':', drive + 2) != name.npos ||
 		    (name.size() > drive + 1 && name[drive + 1] == L':' &&
-		     (name.size() == drive + 2 || (name[drive + 2] != L'\\' && name[drive + 2] != L'/')))) return false;
-		if (const auto share = unc_share_key(name); !share.empty() && !probe_unc_share(share)) return false;
-		const fs::path p(name);
+		     (name.size() == drive + 2 || (name[drive + 2] != L'\\' && name[drive + 2] != L'/'))))
+			return ResolveKind::Failed;
+		const auto share = unc_share_key(name);
+		const auto norm = normalize_win_components(name);
+		if (!norm) return ResolveKind::Failed;
+		const fs::path &p = *norm;
+		if (!share.empty() && !probe_unc_share(share, use_share_cache)) {
+			exists = false;
+			real = p.lexically_normal();
+			return ResolveKind::UnreachableShare;
+		}
 #else
 		const fs::path p(narrow(name));
-		if (widen(p.string()) != name) return false;
+		if (widen(p.string()) != name) return ResolveKind::Failed;
 #endif
 		std::error_code ec;
 #ifdef _WIN32
-		// 外れているドライブにはファイルが無いので、名前だけを比べる。ほかの場所への書き込み（設定の保存など）まで断らない。
-		if (name.size() > drive + 2 && name[drive + 1] == L':' && !fs::exists(name.substr(0, drive + 2) + L'\\', ec)) {
-			exists = false;
-			real = p.lexically_normal();
-			return true;
+		// 外れているドライブにはファイルが無いので、名前だけを比べる。ec が非ゼロ（在るか不明）なら断る。
+		if (name.size() > drive + 2 && name[drive + 1] == L':') {
+			const bool drive_there = fs::exists(name.substr(0, drive + 2) + L'\\', ec);
+			if (ec) return ResolveKind::Failed;
+			if (!drive_there) {
+				exists = false;
+				real = p.lexically_normal();
+				return ResolveKind::DetachedDrive;
+			}
 		}
 		ec.clear();
 #endif
 		exists = fs::exists(p, ec);
-		if (ec) return false;
+		if (ec) return ResolveKind::Failed;
 		if (!exists) {
 			for (auto parent = p; !parent.empty(); parent = parent.parent_path()) {
 				const auto st = fs::symlink_status(parent, ec);
 				if (fs::exists(st)) {
-					if (!fs::exists(parent, ec) || ec) return false;
+					if (!fs::exists(parent, ec) || ec) return ResolveKind::Failed;
 					break;
 				}
-				if (parent == parent.parent_path()) {  // つながらない共有フォルダーなど、根から無い（「無い」のほかの誤りが返る機械もある）
-					real = p.lexically_normal();
-					return true;
+				if (parent == parent.parent_path()) {
+#ifdef _WIN32
+					if (!share.empty()) {
+						real = p.lexically_normal();
+						return ResolveKind::UnreachableShare;
+					}
+#endif
+					return ResolveKind::Failed;
 				}
-				if (st.type() != fs::file_type::not_found) return false;
+				if (st.type() != fs::file_type::not_found) return ResolveKind::Failed;
 			}
 		}
 		real = fs::weakly_canonical(p, ec);
-		if (ec || real.empty()) return false;
+		if (ec || real.empty()) return ResolveKind::Failed;
 #ifdef _WIN32
-		if (const auto real_share = unc_share_key(real.native()); !real_share.empty() && is_unreachable_share_cached(real_share))
-			return false;
+		if (const auto real_share = unc_share_key(real.native()); !real_share.empty())
+			forget_unreachable_share(real_share);
 #endif
-		return true;
+		return ResolveKind::Ok;
 	};
 	const auto other = other_kind();
 	fs::path target;
@@ -303,19 +391,29 @@ std::wstring App::book_conflict(const std::wstring &path, bool include_own) cons
 		auto reason = lang::f("err.other_book", {name, path});
 		return reason.empty() ? std::wstring(L"err.other_book") : reason;
 	};
-	auto unknown = [&] { return error(engine_name()); };
-	if (!resolve(path, target, present)) return unknown();
+	auto unknown = [&] {
+		auto reason = lang::f("err.book_path_unknown", {path});
+		return reason.empty() ? std::wstring(L"err.book_path_unknown") : reason;
+	};
+	const auto target_res = resolve(path, target, present, false);
+	if (target_res == ResolveKind::Failed || target_res == ResolveKind::UnreachableShare) return unknown();
 	bool failed = false;
 	auto matches = [&](const std::wstring &file) {
 		fs::path real;
 		bool exists = false;
-		if (!resolve(file, real, exists)) {
-			// 切れた共有や、先の無いリンクの下にある book は、名前だけを比べる。使っていないエンジンの設定のために、
-			// 設定の保存や一時フォルダーなど、ほかの場所への書き込みまで断らない（断ると GUI が起動しない）。
+		const auto res = resolve(file, real, exists, true);
+		if (res != ResolveKind::Ok) {
+			// 外れたドライブ・届かない共有・先の無いリンク・見られないフォルダーにある book は、名前だけを比べる。
+			// 使っていないエンジンの設定のために、設定の保存や一時フォルダーなど、ほかの場所への書き込みまで断らない（断ると GUI が起動しない）。
 #ifdef _WIN32
-			return same_file(path, file) || same_file(target.native(), fs::path(file).lexically_normal().native());
+			if (real.empty()) {
+				const auto norm = normalize_win_components(file);
+				real = (norm ? *norm : fs::path(file)).lexically_normal();
+			}
+			return same_file(path, file) || same_file(target.native(), real.native());
 #else
-			return same_file(path, file) || same_file(widen(target.native()), widen(fs::path(narrow(file)).lexically_normal().native()));
+			if (real.empty()) real = fs::path(narrow(file)).lexically_normal();
+			return same_file(path, file) || same_file(widen(target.native()), widen(real.native()));
 #endif
 		}
 		if (present && exists) {
@@ -342,15 +440,78 @@ bool App::engine_aux_conflict(const std::wstring &file, bool book) const
 {
 	namespace fs = std::filesystem;
 #ifdef _WIN32
-	if (const auto share = unc_share_key(file); !share.empty() && !probe_unc_share(share)) return true;
+	if (const auto share = unc_share_key(file); !share.empty() && !probe_unc_share(share, false)) return true;
 	const fs::path path(file);
 #else
 	const fs::path path(narrow(file));
 #endif
 	std::error_code ec;
 	const auto dir = path.parent_path();
-	if (!fs::exists(dir, ec)) return !!ec;
 	const auto name = file_name(file);
+	if (book) {
+		// file_add_ext は FILENAME_MAX - 1 バイトに収めるため末尾を切り詰める。
+		// 切り詰めが起きる長さの book は、切り詰め後の補助ファイル名（およびその .tmp.*）も照らす。
+		const auto encoded = acp(file);
+		if (!encoded) {
+			if (file.size() + 12 >= FILENAME_MAX) return true;
+		} else if (encoded->size() + 12 >= FILENAME_MAX) {
+			auto add_ext = [](const std::string &b, std::string_view ext) {
+				const size_t n_ext = std::min(ext.size(), static_cast<size_t>(FILENAME_MAX - 1));
+				const size_t n_base = std::min(b.size(), static_cast<size_t>(FILENAME_MAX - 1) - n_ext);
+				return b.substr(0, n_base) + std::string(ext.substr(0, n_ext));
+			};
+			auto check_derived = [&](const std::string &bytes) -> bool {
+				const auto decoded = decode_text(bytes, engine_code_page());
+				if (!decoded) return true;
+				std::wstring cand = *decoded;
+#ifdef _WIN32
+				if (cand.size() >= MAX_PATH && !cand.starts_with(L"\\\\?\\") && is_full_path(cand)) {
+					const auto norm = fs::path(cand).lexically_normal().wstring();
+					if (norm.starts_with(L"\\\\")) cand = L"\\\\?\\UNC\\" + norm.substr(2);
+					else cand = L"\\\\?\\" + norm;
+				}
+#endif
+				return !book_conflict(cand, true).empty();
+			};
+			std::vector<std::wstring> trunc_leaves;
+			static constexpr const char *kBookExts[] = {
+			    ".dep", ".err", ".fill", ".fill2", ".dev", ".dev2", ".dev3",
+			    ".leaf", ".leaf2", ".leaf3", ".leaf4", ".enh", ".gam", ".ext",
+			    ".play", ".play-to", ".exh", ".lexp", ".mrg", ".store", ".learn",
+			};
+			for (const char *ext : kBookExts) {
+				const std::string out = add_ext(*encoded, ext);
+				if (check_derived(out)) return true;
+				if (std::string_view(ext) == ".store") {
+					if (check_derived(out + ".recovery")) return true;
+				} else if (std::string_view(ext) == ".learn") {
+					if (check_derived(add_ext(out, ".tmp")) || check_derived(out + ".invalid")) return true;
+				} else if (std::string_view(ext) == ".play-to") {
+					if (check_derived(add_ext(out, ".tmp"))) return true;
+				}
+				if (const auto dec = decode_text(out, engine_code_page())) trunc_leaves.push_back(file_name(*dec));
+			}
+			if (!trunc_leaves.empty() && fs::exists(dir, ec) && !ec) {
+				for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+#ifdef _WIN32
+					const auto leaf = it->path().filename().wstring();
+#else
+					const auto leaf = widen(it->path().filename().string());
+#endif
+					for (const auto &tl : trunc_leaves) {
+						if (leaf.size() <= tl.size() || leaf[tl.size()] != L'.' || !same_file(tl, leaf.substr(0, tl.size()))) continue;
+						const auto sfx = lower(narrow(leaf.substr(tl.size())));
+						if (sfx.starts_with(".tmp.") &&
+						    !book_conflict(file.substr(0, file.size() - name.size()) + leaf, true).empty())
+							return true;
+					}
+				}
+				if (ec) return true;
+			}
+		}
+	}
+	ec.clear();
+	if (!fs::exists(dir, ec)) return !!ec;
 	for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
 #ifdef _WIN32
 		const auto leaf = it->path().filename().wstring();
@@ -360,7 +521,7 @@ bool App::engine_aux_conflict(const std::wstring &file, bool book) const
 		if (leaf.size() <= name.size() || leaf[name.size()] != L'.' || !same_file(name, leaf.substr(0, name.size()))) continue;
 		const auto suffix = lower(narrow(leaf.substr(name.size())));
 		if (suffix.starts_with(".tmp.") || suffix.starts_with(".saving.") || suffix.starts_with(".writing") ||
-		    (book && (suffix.find(".tmp.") != suffix.npos || suffix == ".store" || suffix == ".mrg" ||
+		    (book && (suffix.find(".tmp.") != suffix.npos || suffix.starts_with(".store") || suffix == ".mrg" ||
 		              suffix.starts_with(".learn") || suffix.starts_with(".play") || suffix.starts_with(".dev") ||
 		              suffix.starts_with(".leaf") || suffix.starts_with(".fill") || suffix == ".gam" || suffix == ".dep" ||
 		              suffix == ".lexp" || suffix == ".err" || suffix == ".enh" || suffix == ".ext" || suffix == ".exh"))) {
@@ -585,11 +746,48 @@ bool complete_book_text(const std::wstring &file)
 	return !line.empty() && line.find_first_not_of("0123456789") == std::string_view::npos;
 }
 
+#if !defined(_WIN32)
+bool sync_fd(int fd, bool readonly_ok)
+{
+	for (;;) {
+		if (::fsync(fd) == 0) return true;
+		if (errno == EINTR) continue;
+		return errno == EINVAL || errno == EROFS || errno == EOPNOTSUPP || errno == ENOTSUP ||
+		       (readonly_ok && errno == EBADF);
+	}
+}
+
+bool sync_file(const std::string &path)
+{
+	int fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+	bool readonly = false;
+	if (fd < 0) {
+		fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+		readonly = true;
+	}
+	if (fd < 0) return false;
+	const bool ok = sync_fd(fd, readonly);
+	::close(fd);
+	return ok;
+}
+
+void sync_dir(const std::string &file_path)
+{
+	const size_t slash = file_path.find_last_of('/');
+	const std::string dir =
+	    slash == std::string::npos ? std::string(".") : (slash == 0 ? std::string("/") : file_path.substr(0, slash));
+	const int fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (fd < 0) return;
+	sync_fd(fd, true);
+	::close(fd);
+}
+#endif
+
 // `from` put in the place of `to`: renamed when both are on the same drive, else copied next to `to` and that copy
 // renamed over it (`to` is never left half written). Taken away from its place when it could be.
-bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
+bool put_in_place(App &app, const std::wstring &from, const std::wstring &to, bool allow_own_book = false)
 {
-	if (!WriteGuard::allows(from) || !WriteGuard::allows(to)) return false;
+	if (!WriteGuard::allows(from) || !WriteGuard::allows(to, allow_own_book)) return false;
 	auto warn = [&] { app.log(lang::f("log.file_permissions", {to})); };
 #if defined(_WIN32)
 	// 置換先のアクセス許可と、親からの継承の有無を保つ。
@@ -597,7 +795,7 @@ bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
 	PACL acl = nullptr;
 	BOOL present = FALSE, defaulted = FALSE;
 	DWORD flags = DACL_SECURITY_INFORMATION;
-	if (file_exists(to)) {
+	if (file_exists(to) && volume_supports_acls(to)) {
 		DWORD size = 0;
 		GetFileSecurityW(to.c_str(), flags, nullptr, 0, &size);
 		security.resize(size);
@@ -619,16 +817,31 @@ bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
 	};
 	apply(from);
 #else
-	struct stat st;
-	const bool existing = ::stat(narrow(to).c_str(), &st) == 0;
-	if (existing) {
+	const std::string from_u8 = narrow(from);
+	const std::string to_u8 = narrow(to);
+	if (widen(from_u8) != from || widen(to_u8) != to) return false;
+	const size_t slash = to_u8.find_last_of('/');
+	const std::string to_dir =
+	    slash == std::string::npos ? std::string(".") : (slash == 0 ? std::string("/") : to_u8.substr(0, slash));
+	struct stat st{};
+	const bool existing = ::lstat(to_u8.c_str(), &st) == 0;
+	const bool existing_reg = existing && S_ISREG(st.st_mode);
+	const int to_err = existing ? 0 : errno;
+	if (!sync_file(from_u8)) return false;
+	if (existing_reg) {
 		// 別のファイルシステムではコピーが済むまで読み取り権限を変えない。
-		struct stat source;
-		if (::stat(narrow(from).c_str(), &source) != 0) warn();
-		else if (source.st_dev == st.st_dev && ::chmod(narrow(from).c_str(), st.st_mode & 0777) != 0) warn();
-	} else if (errno != ENOENT) warn();
+		// 保存先がシンボリックリンクでも、置換が起きる親フォルダーと同じファイルシステムかで判定する。
+		struct stat source{}, parent_st{};
+		if (::lstat(from_u8.c_str(), &source) != 0 || ::stat(to_dir.c_str(), &parent_st) != 0) warn();
+		else if (source.st_dev == parent_st.st_dev && ::chmod(from_u8.c_str(), st.st_mode & 0777) != 0) warn();
+	} else if (!existing && to_err != ENOENT) warn();
 #endif
-	if (move_file(from, to, false)) return true;
+	if (move_file(from, to, false, allow_own_book)) {
+#if !defined(_WIN32)
+		sync_dir(to_u8);
+#endif
+		return true;
+	}
 #if defined(_WIN32)
 	std::wstring part;
 	const auto prefix = to + L".part" + std::to_wstring(process_id());
@@ -643,10 +856,20 @@ bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
 	apply(part);
 	const bool copied = true;
 #else
-	auto name = narrow(to) + ".partXXXXXX";
-	const int fd = ::mkstemp(name.data());
-	if (fd < 0) return false;
-	const auto part = widen(name);
+	std::wstring part;
+	std::string part_u8;
+	int fd = -1;
+	const std::wstring prefix = to + L".part" + std::to_wstring(process_id());
+	const mode_t create_mode = existing_reg ? static_cast<mode_t>(0600) : static_cast<mode_t>(0666);
+	for (unsigned i = 0; ; ++i) {
+		part = i ? prefix + L"-" + std::to_wstring(i) : prefix;
+		if (!WriteGuard::allows(part)) return false;
+		part_u8 = narrow(part);
+		if (widen(part_u8) != part) return false;
+		fd = ::open(part_u8.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, create_mode);
+		if (fd >= 0) break;
+		if (i == 99 || errno != EEXIST) return false;
+	}
 	FILE *out = ::fdopen(fd, "wb");
 	if (!out) {
 		::close(fd);
@@ -658,16 +881,21 @@ bool put_in_place(App &app, const std::wstring &from, const std::wstring &to)
 		char buf[16384];
 		while (const size_t n = fread(buf, 1, sizeof buf, in))
 			if (fwrite(buf, 1, n, out) != n) break;
-		copied = feof(in) && !ferror(in) && !ferror(out) && fflush(out) == 0;
-		if (copied && ((!existing && ::fstat(::fileno(in), &st) != 0) || ::fchmod(fd, st.st_mode & 0777) != 0)) warn();
+		copied = feof(in) && !ferror(in) && !ferror(out) && fflush(out) == 0 && sync_fd(fd, false);
+		if (copied && existing_reg) {
+			if (::fchmod(fd, st.st_mode & 0777) != 0) warn();
+		}
 		fclose(in);
 	}
 	if (fclose(out) != 0) copied = false;
 #endif
-	if (!copied || !move_file(part, to, false)) {
+	if (!copied || !move_file(part, to, false, allow_own_book)) {
 		delete_file(part);
 		return false;
 	}
+#if !defined(_WIN32)
+	sync_dir(to_u8);
+#endif
 	delete_file(from);  // (one left in the temporary folder goes with it when the program ends)
 	return true;
 }
@@ -702,7 +930,7 @@ bool App::finish_moves(int role, bool ended_well, int job)
 			const std::wstring backup = path_join(it->temp_dir, L"old.jou");
 			bool ok = !players || ((!had_players || copy_file(it->also_to, backup)) &&
 			                       put_in_place(*this, it->also_from, it->also_to));
-			if (ok && !put_in_place(*this, it->from, it->to)) {
+			if (ok && !put_in_place(*this, it->from, it->to, role == 0 && it->direct)) {
 				ok = false;
 				if (players) {
 					if (had_players) {

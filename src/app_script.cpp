@@ -302,21 +302,27 @@ bool App::queued_book_conflict(const std::string &command, int role) const
 		auto conflict = [&](std::string name, bool save = false, bool complete = false) {
 			if (name.empty()) return false;
 			if (name.size() >= FILENAME_MAX) return true;
-#ifndef _WIN32
-			// POSIX の parse_word は引用符も逆斜線もファイル名の一部とする。
-			if (name.find_first_of("\"\\") != name.npos) return true;
-#endif
-			if (name.front() == '"' && name.size() >= 2 && name.back() == '"') name = name.substr(1, name.size() - 2);
-			const auto file = engine_text(name);
-			if (acp(file) != name || file.empty()) return true;
 #ifdef _WIN32
-			if ((file[0] == L'\\' || file[0] == L'/') && !is_full_path(file)) return true;
+			if (name.front() == '"' && name.size() >= 2 && name.back() == '"') name = name.substr(1, name.size() - 2);
 #endif
+			const auto decoded = decode_text(name, engine_code_page());
+			if (!decoded || decoded->empty()) return true;
+			const auto &file = *decoded;
+#ifdef _WIN32
+			if (((file[0] == L'\\' || file[0] == L'/') || (file.size() >= 2 && file[1] == L':')) && !is_full_path(file)) return true;
 			const auto target = is_full_path(file) ? file : path_join(engine_dir(), file);
+#else
+			const auto dir = engine_dir();
+			const auto target = is_full_path(file) ? file : (dir.empty() ? file : (dir.back() == L'/' ? dir + file : dir + L"/" + file));
+#endif
 			if (!book_conflict(target, role != 0 || !save).empty() || engine_aux_conflict(target, false)) return true;
 			if (lower(name).ends_with(".wtb")) {
+#ifdef _WIN32
 				const auto slash = target.find_last_of(L"\\/");
-				const auto players = target.substr(0, slash + 1) + L"WTHOR.JOU";
+#else
+				const auto slash = target.find_last_of(L'/');
+#endif
+				const auto players = slash == std::wstring::npos ? std::wstring(L"WTHOR.JOU") : target.substr(0, slash + 1) + L"WTHOR.JOU";
 				if (!book_conflict(players, true).empty() || engine_aux_conflict(players, false)) return true;
 			}
 			if (!complete || target.size() < 4) return false;
@@ -688,10 +694,10 @@ bool App::script_command(const std::string &line, int depth, std::wstring *error
 		const auto output = parsed.output;
 		const auto how = parsed.how;
 		auto word = [&](size_t k) { return parsed.word(cmd, k); };
-		if ((parsed.book_output || how == FileUse::Direct) && output && output < ws.size()) {
+		if (output && output < ws.size()) {
 			const auto target = ws[output].quoted ? path(word(output)) : absolute(engine_dir(), word(output));
 			// book save だけは今の book への保存を許す。
-			if (!book_conflict(target, role != 0 || how == FileUse::Replace || !parsed.book_output).empty()) return "err.book_save_conflict";
+			if (!book_conflict(target, role != 0 || how != FileUse::Direct || !parsed.book_output).empty()) return "err.book_save_conflict";
 		}
 		std::string r;
 		size_t i = 0;

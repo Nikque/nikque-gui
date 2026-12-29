@@ -37,20 +37,20 @@ bool is_full_path(std::wstring_view p);
 // 窓の存続中は下位のファイル操作も同じ検査を通す。単独のライブラリー試験には窓がない。
 class WriteGuard {
 public:
-	explicit WriteGuard(std::function<bool(const std::wstring &)> check) : check_(std::move(check)) {}
+	explicit WriteGuard(std::function<bool(const std::wstring &, bool)> check) : check_(std::move(check)) {}
 	void enable() { current_ = this; }
 	~WriteGuard() { if (current_ == this) current_ = nullptr; }
-	static bool allows(const std::wstring &path) { return !current_ || current_->check_(path); }
+	static bool allows(const std::wstring &path, bool allow_own_book = false) { return !current_ || current_->check_(path, allow_own_book); }
 private:
 	inline static WriteGuard *current_ = nullptr;
-	std::function<bool(const std::wstring &)> check_;
+	std::function<bool(const std::wstring &, bool)> check_;
 };
 
 // a file opened with a mode of fopen ("rb", "wb", "a"; null: it cannot be opened)
 FILE *open_file(const std::wstring &path, const wchar_t *mode);
 bool delete_file(const std::wstring &path);
-// moves a file over another (`copy_allowed`: to another drive by copying)
-bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allowed = false);
+// moves a file over another (`copy_allowed`: to another drive by copying; `allow_own_book`: own book replacement in finish_moves only)
+bool move_file(const std::wstring &from, const std::wstring &to, bool copy_allowed = false, bool allow_own_book = false);
 // copies a file over another
 bool copy_file(const std::wstring &from, const std::wstring &to);
 bool make_dir(const std::wstring &path);  // false when it is not made (as when it is there)
@@ -98,7 +98,7 @@ public:
 	FileLock &operator=(const FileLock &) = delete;
 	~FileLock() { close(); }
 	// 一時フォルダーの錠は新規作成に限る。掃除のときは既存の錠だけを開く。
-	// temporary のときは自分が新しく作ったファイルだけを解除時に消す。
+	// temporary のときは解除時にその錠ファイルを消す。
 	bool lock(const std::wstring &path, bool create = true, bool temporary = false);
 	void close();
 	bool locked() const noexcept;

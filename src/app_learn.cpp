@@ -46,7 +46,11 @@ SavedFile newest_saved(const std::wstring &book)
 	std::error_code ec;
 	for (const wchar_t *s : kSaveSuffixes) {
 		const std::wstring p = book + s;
+#if defined(_WIN32)
 		const auto t = std::filesystem::last_write_time(p, ec);
+#else
+		const auto t = std::filesystem::last_write_time(narrow(p), ec);
+#endif
 		if (ec) continue;
 		if (best.path.empty() || t > best.time) best = {p, t};
 	}
@@ -353,7 +357,11 @@ void App::continue_learning()
 	const std::wstring base = saved_base();
 	const SavedFile saved = newest_saved(base);
 	std::error_code ec;
+#if defined(_WIN32)
 	const auto book_time = std::filesystem::last_write_time(book_file(), ec);
+#else
+	const auto book_time = std::filesystem::last_write_time(narrow(book_file()), ec);
+#endif
 	if (saved.path.empty() || (!ec && saved.time <= book_time)) {
 		message(lang::t("learn.nothing_newer"), MB_ICONINFORMATION);
 		return;

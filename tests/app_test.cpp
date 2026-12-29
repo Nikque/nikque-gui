@@ -1870,35 +1870,59 @@ static void test_unreachable_share_cache()
 	CHECK(a->book_conflict(out, true).empty());
 	CHECK(unreachable_share_probe_count() == 1);
 
-	// 59 秒の間は再照合せず、ふつうの場所への書き込みを許し、同じ共有への書き込みは断る。
+	// 59 秒の間、他エンジンの book 確認側は再照合せず、ふつうの場所への書き込みを許す。
 	now += std::chrono::seconds(59);
 	CHECK(a->book_conflict(out, true).empty() && WriteGuard::allows(out) && write_file(out, "ok"));
 	CHECK(unreachable_share_probe_count() == 1);
+	// F: 保存先の側は覚えだけで断らず 1 度は確かめ、届かない時は err.book_path_unknown の文言で断る。
+	size_t expected_probes = 1;
 	for (const std::wstring &target : {
 	         lost,
 	         std::wstring(L"\\\\localhost\\nikque-gui-no-such-share\\other.dat"),
 	         std::wstring(L"//LOCALHOST/NIKQUE-GUI-NO-SUCH-SHARE/other.dat"),
 	         std::wstring(L"\\\\?\\UNC\\localhost\\nikque-gui-no-such-share\\book.dat"),
 	     }) {
-		CHECK(!a->book_conflict(target, false).empty());
-		CHECK(!a->book_conflict(target, true).empty());
+		const std::wstring why0 = a->book_conflict(target, false);
+		++expected_probes;
+		CHECK(!why0.empty() && why0 == lang::f("err.book_path_unknown", {target}) &&
+		      why0 != lang::f("err.other_book", {a->engine_name(), target}));
+		const std::wstring why1 = a->book_conflict(target, true);
+		++expected_probes;
+		CHECK(!why1.empty() && why1 == lang::f("err.book_path_unknown", {target}));
 	}
-	CHECK(unreachable_share_probe_count() == 1);
+	CHECK(unreachable_share_probe_count() == expected_probes);
+	// 共有以外の解けない道（ドライブ相対など）も err.book_path_unknown で断り、実際の book 衝突は err.other_book になる。
+	CHECK(a->book_conflict(L"C:bad.dat", true) == lang::f("err.book_path_unknown", {L"C:bad.dat"}));
+	CHECK(a->book_conflict(own, true) == lang::f("err.other_book", {a->engine_name(), own}));
 
-	// 自分の book がつながらない共有にあっても同じ。
+	// 自分の book がつながらない共有にあっても、ふつうの場所への書き込みはキャッシュを使って再照合しない。
 	a->ini_.set("nikque", "book", narrow(lost));
 	a->ini_.set("newedax", "book", narrow(own));
 	CHECK(a->book_conflict(out, true).empty());
-	CHECK(!a->book_conflict(lost, false).empty());
-	CHECK(!a->book_conflict(L"\\\\localhost\\nikque-gui-no-such-share\\sub\\x.dat", false).empty());
-	CHECK(unreachable_share_probe_count() == 1);
+	CHECK(unreachable_share_probe_count() == expected_probes);
+	CHECK(a->book_conflict(lost, false) == lang::f("err.book_path_unknown", {lost}));
+	++expected_probes;
+	CHECK(a->book_conflict(L"\\\\localhost\\nikque-gui-no-such-share\\sub\\x.dat", false) ==
+	      lang::f("err.book_path_unknown", {L"\\\\localhost\\nikque-gui-no-such-share\\sub\\x.dat"}));
+	++expected_probes;
+	CHECK(a->engine_aux_conflict(lost, false));
+	++expected_probes;
+	CHECK(unreachable_share_probe_count() == expected_probes);
+	// 4 言語すべてで err.book_path_unknown が別の文言になること。
+	for (const char *code : {"ja", "en", "zh-Hans", "zh-Hant"}) {
+		lang::load(src_dir, code);
+		const auto unk = lang::f("err.book_path_unknown", {lost});
+		const auto oth = lang::f("err.other_book", {a->engine_name(), lost});
+		CHECK(!unk.empty() && unk != L"err.book_path_unknown" && unk != oth);
+	}
+	lang::load(src_dir, "ja");
 
-	// 60 秒経過後は再照合する。
-	now += std::chrono::seconds(1);
+	// 60 秒経過後は他エンジンの book 確認側も再照合する。
+	now += std::chrono::seconds(60);
 	CHECK(a->book_conflict(out, true).empty());
-	CHECK(unreachable_share_probe_count() == 2);
+	CHECK(unreachable_share_probe_count() == expected_probes + 1);
 	CHECK(a->book_conflict(out, true).empty());
-	CHECK(unreachable_share_probe_count() == 2);
+	CHECK(unreachable_share_probe_count() == expected_probes + 1);
 
 	// G19: option-file 1 段・欠落・読めない・文字コード変換不能ログ先の直接確認（ハードリンク不要）。
 	a->kind_ = EngineKind::Newedax;
@@ -1967,10 +1991,17 @@ static void test_book_guard_not_too_strict()
 	const auto gone = path_join(root, L"gone-target"), dangling = path_join(root, L"gone-link");
 	CHECK(CreateDirectoryW(gone.c_str(), nullptr) &&
 	      _wsystem((L"mklink /J \"" + dangling + L"\" \"" + gone + L"\" >nul").c_str()) == 0 && RemoveDirectoryW(gone.c_str()));
-	for (const auto &lost : {std::wstring(L"\\\\localhost\\nikque-gui-no-such-share\\book.dat"), path_join(dangling, L"book.dat")}) {
+	{
+		const std::wstring lost = L"\\\\localhost\\nikque-gui-no-such-share\\book.dat";
 		set_books(own, lost);
 		check_writes(lost.c_str());
 		CHECK(!a->book_conflict(lost, true).empty() && !a->book_conflict(own, true).empty() && !WriteGuard::allows(own));
+	}
+	{
+		const std::wstring broken = path_join(dangling, L"book.dat");
+		set_books(own, broken);
+		check_writes(broken.c_str());
+		CHECK(!a->book_conflict(broken, true).empty() && !a->book_conflict(own, true).empty() && !WriteGuard::allows(own));
 	}
 	CHECK(RemoveDirectoryW(dangling.c_str()));
 	set_books(own, path_join(books, L"別.dat"));
@@ -2079,8 +2110,7 @@ static void test_book_and_compare()
 	CHECK(write_file(sub_opt, std::string_view("a\0b", 3)));
 	CHECK(write_file(config, "option-file = sub.ini\n"));
 	a->log_.clear();
-	CHECK(a->engine_files_ok(EngineKind::Newedax));
-	CHECK(logged(*a, lang::f("log.engine_option_file_skip", {sub_opt})));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
 	CHECK(write_file(config, "ui-log-file = \x81\x7f.log\n"));
 	a->log_.clear();
 	CHECK(a->engine_files_ok(EngineKind::Newedax));
@@ -3093,8 +3123,10 @@ static void test_file_places()
 	CHECK(a->book_file() == dir + L"\\b.dat");
 	a->ini_.set("nikque", "book", "\\\\srv\\b.dat");
 	CHECK(a->book_file() == L"\\\\srv\\b.dat");
+	a->ini_.set("nikque", "book", "//srv/share/b.dat");
+	CHECK(a->book_file() == L"//srv/share/b.dat");
 	a->ini_.set("nikque", "book", "x:b.dat");
-	CHECK(a->book_file() == L"x:b.dat");
+	CHECK(a->book_file() == dir + L"\\x:b.dat");
 
 	CHECK(a->images_dir() == exe + L"\\screenshots");
 	RemoveDirectoryW((exe + L"\\screenshots").c_str());
@@ -5923,6 +5955,427 @@ static void test_keep_hash_default_and_config()
 	lang::load(src_dir, "ja");
 }
 
+// A: 空白や日本語を含む道の自分の book へ book save が一時フォルダー経由で通ること、ほかの守りがゆるまないこと。
+static void test_own_book_save_via_temp()
+{
+	const NoShortNames no_short;
+	auto a = make_app();
+	a->write_guard_.enable();
+	const std::wstring dir = path_join(a->temp_dir_, L"自分の book 置き場");
+	std::error_code ec;
+	std::filesystem::remove_all(dir, ec);
+	CHECK(make_dir(dir));
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "dir", narrow(dir));
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	const std::wstring own = path_join(dir, L"自分の book.dat");
+	const std::wstring other = path_join(dir, L"相手の book.dat");
+	CHECK(write_file(own, "old-own") && write_file(other, "old-other"));
+	a->kind_ = EngineKind::Newedax;
+	a->ini_.set("newedax", "book", narrow(own));
+	a->ini_.set("nikque", "book", narrow(other));
+	start_engine(*a);
+	a->script_dir_ = dir;
+
+	std::wstring err;
+	std::string text;
+	// 1) edax book save で自分の book へ一時フォルダー経由で保存できる。
+	a->log_.clear();
+	CHECK(a->script_command("edax book save \"" + narrow(own) + "\"", 1, &err));
+	CHECK(a->learning_ && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == own && a->moves_after_job_[0].direct);
+	if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_[0].from, "new-own-edax"));
+	a->learning_ended();
+	CHECK(a->moves_after_job_.empty());
+	CHECK(read_file(own, &text) && text == "new-own-edax");
+	CHECK(!logged(*a, key_head("log.file_not_moved")));
+
+	// 2) learn book save でも自分の book へ一時フォルダー経由で保存できる。
+	a->log_.clear();
+	CHECK(a->script_command("learn book save \"" + narrow(own) + "\"", 1, &err));
+	CHECK(a->script_command("learn start", 1, &err));
+	CHECK(a->learning_ && a->moves_after_job_.size() == 1 && a->moves_after_job_[0].to == own && a->moves_after_job_[0].direct);
+	if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_[0].from, "new-own-learn"));
+	a->learning_ended();
+	CHECK(a->moves_after_job_.empty());
+	CHECK(read_file(own, &text) && text == "new-own-learn");
+	CHECK(!logged(*a, key_head("log.file_not_moved")));
+
+	// 3) ほかの呼び出しの守りはゆるめない（台本ではダイアログを出さずに断る）。
+	int boxes = 0;
+	a->message_hook_ = [&](const std::wstring &, UINT) { ++boxes; return IDOK; };
+	CHECK(!a->script_command("edax book save \"" + narrow(other) + "\"", 1, &err));
+	CHECK(!a->script_command("tool book save \"" + narrow(own) + "\"", 1, &err));
+	CHECK(!a->script_command("edax book export \"" + narrow(own) + "\"", 1, &err));
+	CHECK(!a->script_command("edax save \"" + narrow(own) + "\"", 1, &err));
+	CHECK(boxes == 0);
+	const std::wstring scratch = path_join(dir, L"scratch.dat");
+	CHECK(write_file(scratch, "tmp"));
+	CHECK(!write_file(own, "bad"));
+	CHECK(!delete_file(own));
+	CHECK(!copy_file(scratch, own));
+	CHECK(!move_file(scratch, own));
+	CHECK(!move_file(own, path_join(dir, L"moved.dat")));
+	CHECK(read_file(own, &text) && text == "new-own-learn");
+	CHECK(read_file(other, &text) && text == "old-other");
+
+	a->eng_[0].proc.close(0);
+	std::filesystem::remove_all(dir, ec);
+}
+
+// B: list_book_written の delete_file が裏のスレッドではなく画面スレッドから呼ばれ、結果に関わらず消されること。
+static void test_list_book_delete_on_ui_thread()
+{
+	auto a = make_app();
+	const auto ui_thread = std::this_thread::get_id();
+	std::atomic<bool> off_thread{false};
+	WriteGuard guard([&](const std::wstring &p, bool allow_own) {
+		if (std::this_thread::get_id() != ui_thread) off_thread.store(true);
+		return a->book_conflict(p, !allow_own).empty();
+	});
+	guard.enable();
+
+	const std::wstring file = a->book_lines_file(42);
+	CHECK(write_file(file, "f5d6c3d3\n"));
+	a->list_book_id_ = 42;
+	a->list_book_limit_ = 10;
+	a->list_book_start_ = Position{};
+	a->list_book_written(false, true, false);
+	CHECK(pump_until(*a, [&] { return !a->task_busy_; }, 5000));
+	CHECK(!off_thread.load());
+	CHECK(!path_exists(file));
+	CHECK(a->list_.size() == 1);
+
+	const std::wstring file2 = a->book_lines_file(43);
+	CHECK(write_file(file2, "f5d6c3d3\n"));
+	a->list_book_id_ = 43;
+	a->list_book_written(false, true, false);
+	a->cancel_task();
+	CHECK(pump_until(*a, [&] { return !a->task_busy_; }, 5000));
+	CHECK(!off_thread.load());
+	CHECK(!path_exists(file2));
+}
+
+// C: safe_engine_settings の厳格化（在るのに確かめられない時は断る、無い時は警告で通す、\sub.ini、CP932 重複字、0x1A、ログ先の aux）。
+static void test_safe_engine_settings_strict()
+{
+	auto a = make_app();
+	a->write_guard_.enable();
+	const auto root = path_join(a->temp_dir_, L"c-settings");
+	const auto nikque = path_join(root, L"nikque"), heath = path_join(root, L"heath");
+	CHECK(make_dir(root) && make_dir(nikque) && make_dir(heath));
+	for (const char *sec : {"nikque", "newedax"}) {
+		a->ini_.set(sec, "exe", narrow(self));
+		a->ini_.set(sec, "eval", narrow(self));
+	}
+	a->ini_.set("nikque", "dir", narrow(nikque));
+	a->ini_.set("newedax", "dir", narrow(heath));
+	const auto other_book = path_join(nikque, L"book.dat");
+	const auto own_book = path_join(heath, L"own.dat");
+	CHECK(write_file(other_book, "other") && write_file(own_book, "own"));
+	a->kind_ = EngineKind::Newedax;
+	a->ini_.set("nikque", "book", narrow(other_book));
+	a->ini_.set("newedax", "book", narrow(own_book));
+
+	const auto cfg = path_join(heath, L"edax.ini");
+	const auto sub = path_join(heath, L"sub.ini");
+
+	// 1) 1 段目の option-file が在るのに \0 を含む -> 起動を断る。
+	{
+		std::string nul_sub = "ui-log-file = " + narrow(other_book) + "\n";
+		nul_sub.push_back('\0');
+		CHECK(write_file(sub, nul_sub));
+	}
+	CHECK(write_file(cfg, "option-file = sub.ini\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+
+	// 2) 1 段目の option-file が在るのに読めない -> 起動を断る。
+	CHECK(write_file(sub, "ui-log-file = ok.log\n"));
+	CHECK(_wsystem((L"icacls \"" + sub + L"\" /deny *S-1-1-0:(R) >NUL").c_str()) == 0);
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	CHECK(_wsystem((L"icacls \"" + sub + L"\" /remove:d *S-1-1-0 >NUL").c_str()) == 0);
+
+	// 3) 1 段目の option-file 先が book 自体（守りが断る）-> 起動を断る。
+	CHECK(write_file(cfg, "option-file = " + narrow(other_book) + "\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+
+	// 4) 1 段目の option-file がドライブ相対（道の形が解けない）-> 起動を断る。
+	CHECK(write_file(cfg, "option-file = C:sub.ini\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+
+	// 5) \sub.ini（ドライブの根から）をエンジンと同じ所へ解いて見る。
+	if (sub.size() > 3 && sub[1] == L':' && sub[2] == L'\\') {
+		const std::wstring rooted_sub = sub.substr(2);
+		CHECK(write_file(sub, "ui-log-file = " + narrow(other_book) + "\n"));
+		CHECK(write_file(cfg, "option-file = " + narrow(rooted_sub) + "\n"));
+		CHECK(!a->engine_files_ok(EngineKind::Newedax));
+		CHECK(write_file(sub, "ui-log-file = ok.log\n"));
+		CHECK(a->engine_files_ok(EngineKind::Newedax));
+		const std::wstring rooted_book = other_book.substr(2);
+		CHECK(write_file(cfg, "ui-log-file = " + narrow(rooted_book) + "\n"));
+		CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	}
+
+	// 6) Windows の 0x1A より後ろの行はエンジンと同じく読まない。
+	CHECK(write_file(cfg, std::string_view("ui-log-file = ok.log\n\x1a\nui-log-file = " + narrow(other_book) + "\n")));
+	CHECK(a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(cfg, std::string_view("ui-log-file = " + narrow(other_book) + "\n\x1a\nui-log-file = ok.log\n")));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+
+	// 7) ログ先が book の途中保存名、またはログ先の補助ファイルが book の別名のとき起動を断る。
+	CHECK(write_file(cfg, "ui-log-file = " + narrow(other_book) + ".dev2\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	const auto aux_link = path_join(heath, L"run.log.saving.123");
+	CHECK(CreateHardLinkW(aux_link.c_str(), other_book.c_str(), nullptr));
+	CHECK(write_file(cfg, "ui-log-file = run.log\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	CHECK(DeleteFileW(aux_link.c_str()));
+
+	// 8) CP932 重複文字（0xFA58 = ㈱ -> U+3231、往復で 0x878A に変わる）を含む道でも、book なら断り、通常ログなら通す。
+	if (engine_code_page() == 932) {
+		const auto cp_dir = path_join(root, L"\u3231");
+		const auto cp_book = path_join(cp_dir, L"book.dat");
+		CHECK(make_dir(cp_dir) && write_file(cp_book, "cp932-book"));
+		a->ini_.set("nikque", "book", narrow(cp_book));
+		const auto prefix_acp = acp(root);
+		CHECK(prefix_acp.has_value());
+		if (prefix_acp) {
+			const std::string dup_book = *prefix_acp + "\\\xfa\x58\\book.dat";
+			const std::string dup_ok = *prefix_acp + "\\\xfa\x58\\ok.log";
+			CHECK(acp(engine_text(dup_book)) != dup_book);
+			CHECK(write_file(cfg, "ui-log-file = " + dup_book + "\n"));
+			CHECK(!a->engine_files_ok(EngineKind::Newedax));
+			CHECK(write_file(cfg, "ui-log-file = " + dup_ok + "\n"));
+			CHECK(a->engine_files_ok(EngineKind::Newedax));
+			CHECK(!a->queued_book_conflict("save " + dup_ok));
+			CHECK(a->queued_book_conflict("save " + dup_book));
+			const std::string dup_sub = *prefix_acp + "\\\xfa\x58\\sub.ini";
+			CHECK(write_file(path_join(cp_dir, L"sub.ini"), "ui-log-file = " + dup_book + "\n"));
+			CHECK(write_file(cfg, "option-file = " + dup_sub + "\n"));
+			CHECK(!a->engine_files_ok(EngineKind::Newedax));
+			CHECK(write_file(path_join(cp_dir, L"sub.ini"), "ui-log-file = " + dup_ok + "\n"));
+			CHECK(a->engine_files_ok(EngineKind::Newedax));
+		}
+		a->ini_.set("nikque", "book", narrow(other_book));
+	}
+
+	// 9) 無い option-file は警告だけで起動する（変えない）。
+	a->log_.clear();
+	CHECK(write_file(cfg, "option-file = no-such-file.ini\n"));
+	CHECK(a->engine_files_ok(EngineKind::Newedax));
+	CHECK(logged(*a, lang::f("log.engine_option_file_skip", {path_join(heath, L"no-such-file.ini")})));
+
+	std::error_code ec;
+	std::filesystem::remove_all(root, ec);
+}
+
+// D: Windows の is_full_path で //server/... を全体の道と見なし、C:foo を全体の道と見なさないこと。
+static void test_is_full_path_win()
+{
+	CHECK(is_full_path(L"C:\\book.dat"));
+	CHECK(is_full_path(L"c:/book.dat"));
+	CHECK(is_full_path(L"\\\\server\\share\\book.dat"));
+	CHECK(is_full_path(L"//server/share/book.dat"));
+	CHECK(!is_full_path(L"C:book.dat"));
+	CHECK(!is_full_path(L"C:"));
+	CHECK(!is_full_path(L"\\book.dat"));
+	CHECK(!is_full_path(L"/book.dat"));
+	CHECK(!is_full_path(L"1:\\book.dat"));
+	CHECK(absolute(L"D:\\edax", "//server/share/book.dat") == L"//server/share/book.dat");
+	CHECK(absolute(L"D:\\edax", "C:other.dat") == L"D:\\edax\\C:other.dat");
+
+	auto a = make_app();
+	a->write_guard_.enable();
+	const auto root = path_join(a->temp_dir_, L"d-fullpath");
+	CHECK(make_dir(root));
+	for (const char *sec : {"nikque", "newedax"}) a->ini_.set(sec, "dir", narrow(root));
+	a->kind_ = EngineKind::Newedax;
+	a->ini_.set("nikque", "book", "//localhost/nikque-gui-no-such-share/book.dat");
+	CHECK(a->book_file(EngineKind::Nikque18) == L"//localhost/nikque-gui-no-such-share/book.dat");
+	CHECK(!a->book_conflict(L"\\\\localhost\\nikque-gui-no-such-share\\book.dat", true).empty());
+	CHECK(a->queued_book_conflict("save C:book.dat"));
+	std::error_code ec;
+	std::filesystem::remove_all(root, ec);
+}
+
+// E: book_conflict・engine_aux_conflict の 5 点（ec、末尾の点・空白、フォールバック限定、.store*、長名切り詰め）。
+static void test_book_and_aux_conflict_edge_cases()
+{
+	auto a = make_app();
+	a->write_guard_.enable();
+	const auto root = path_join(a->temp_dir_, L"e-conflict");
+	const auto books = path_join(root, L"books"), out = path_join(root, L"out");
+	CHECK(make_dir(root) && make_dir(books) && make_dir(out));
+	for (const char *sec : {"nikque", "newedax"}) a->ini_.set(sec, "dir", narrow(root));
+	const auto own = path_join(books, L"own.dat");
+	const auto future_other = path_join(books, L"not_yet.dat");
+	const auto ordinary = path_join(out, L"ordinary.txt");
+	CHECK(write_file(own, "own"));
+	a->kind_ = EngineKind::Newedax;
+	a->ini_.set("newedax", "book", narrow(own));
+	a->ini_.set("nikque", "book", narrow(future_other));
+
+	// E②: 未作成の book に対する末尾の点・空白（\\?\ 以外は各要素の末尾を削って照合）。
+	CHECK(!a->book_conflict(future_other + L".", true).empty());
+	CHECK(!a->book_conflict(future_other + L" ", true).empty());
+	CHECK(!a->book_conflict(future_other + L". . ", true).empty());
+	CHECK(!a->book_conflict(path_join(root, L"books.\\not_yet.dat."), true).empty());
+	CHECK(!a->book_conflict(path_join(books, L"sub.\\..\\not_yet.dat."), true).empty());
+	CHECK(a->book_conflict(ordinary + L".", true).empty());
+	const auto verbatim = L"\\\\?\\" + std::filesystem::path(future_other).lexically_normal().wstring() + L".";
+	CHECK(a->book_conflict(verbatim, true).empty());
+
+	// 相手の book の場所が解けない時（ドライブ相対・見られないフォルダー）は名前だけを比べ、ほかの書き込みは断らない（断ると起動しない）。
+	a->ini_.set("nikque", "book", "C:other.dat");
+	CHECK(a->book_conflict(ordinary, true).empty() && !a->book_conflict(L"C:other.dat", true).empty());
+	const auto locked_dir = path_join(root, L"locked");
+	CHECK(make_dir(locked_dir));
+	a->ini_.set("nikque", "book", narrow(path_join(locked_dir, L"secret.dat")));
+	CHECK(_wsystem((L"icacls \"" + locked_dir + L"\" /deny *S-1-1-0:(RX) >NUL").c_str()) == 0);
+	CHECK(a->book_conflict(ordinary, true).empty() && !a->book_conflict(path_join(locked_dir, L"secret.dat"), true).empty());
+	CHECK(_wsystem((L"icacls \"" + locked_dir + L"\" /remove:d *S-1-1-0 >NUL").c_str()) == 0);
+
+	// E④: .store で始まる途中保存（.store.recovery も）を照らす。
+	const auto rec = own + L".store.recovery";
+	CHECK(write_file(rec, "rec"));
+	a->ini_.set("nikque", "book", narrow(rec));
+	CHECK(a->engine_aux_conflict(own, true));
+	a->ini_.set("nikque", "book", narrow(future_other));
+	CHECK(DeleteFileW(rec.c_str()));
+
+	// E⑤: book 名が長く file_add_ext が末尾を切り詰める時の名前も照らす（無関係な book なら通す）。
+	const auto long_root = path_join(root, L"l");
+	CHECK(make_dir(long_root));
+	const auto base_acp = acp(long_root);
+	if (base_acp && base_acp->size() + 20 < 252) {
+		const size_t pad = 252 - base_acp->size() - 5;  // "\" + pad*'a' + ".dat" => 252 bytes
+		const std::wstring long_book = long_root + L"\\" + std::wstring(pad, L'a') + L".dat";
+		const auto long_acp = acp(long_book);
+		CHECK(long_acp && long_acp->size() == 252);
+		if (long_acp) {
+			a->ini_.set("newedax", "book", *long_acp);
+			a->ini_.set("nikque", "book", narrow(future_other));
+			CHECK(!a->engine_aux_conflict(long_book, true));
+			// file_add_ext(252 bytes, ".play-to") -> 251 bytes + ".play-to" (259 bytes)
+			const std::wstring trunc_play = widen(long_acp->substr(0, 251) + ".play-to");
+			a->ini_.set("nikque", "book", narrow(trunc_play));
+			CHECK(a->engine_aux_conflict(long_book, true));
+			// file_add_ext(file_add_ext(252 bytes, ".learn"), ".tmp") -> 252 bytes + ".le.tmp" (259 bytes)
+			const std::wstring trunc_learn_tmp = widen(*long_acp + ".le.tmp");
+			a->ini_.set("nikque", "book", narrow(trunc_learn_tmp));
+			CHECK(a->engine_aux_conflict(long_book, true));
+		}
+	}
+
+	std::error_code ec;
+	std::filesystem::remove_all(root, ec);
+}
+
+// G: remove_temp_dir が壊れたリンク（ジャンクション）の残存を見落とさないこと、ACL 非対応ドライブで権限警告を出さないこと。
+static void test_temp_dir_broken_link_and_no_acl_volume()
+{
+	namespace fs = std::filesystem;
+	// G.2: 一時フォルダー内に消せなかった壊れたジャンクションが残る時、印と .lock も残して次回回収に回すこと。
+	{
+		wchar_t old_tmp[MAX_PATH * 4] = L"", old_temp[MAX_PATH * 4] = L"";
+		GetEnvironmentVariableW(L"TMP", old_tmp, static_cast<DWORD>(std::size(old_tmp)));
+		GetEnvironmentVariableW(L"TEMP", old_temp, static_cast<DWORD>(std::size(old_temp)));
+		const std::wstring priv = std::wstring(old_tmp) + L"ng-broken-link\\";
+		std::error_code ec;
+		fs::remove_all(priv, ec);
+		CHECK(make_dir(priv));
+		struct RestoreEnv {
+			std::wstring t1, t2, dir;
+			~RestoreEnv()
+			{
+				SetEnvironmentVariableW(L"TMP", t1.c_str());
+				SetEnvironmentVariableW(L"TEMP", t2.c_str());
+				std::error_code e;
+				fs::remove_all(dir, e);
+			}
+		} restore{old_tmp, old_temp, priv};
+		SetEnvironmentVariableW(L"TMP", priv.c_str());
+		SetEnvironmentVariableW(L"TEMP", priv.c_str());
+
+		auto a = std::make_unique<App>();
+		CHECK(a->init_temp_dir());
+		const auto folder = a->temp_dir_;
+		const auto gone = priv + L"gone-target";
+		const auto dangling = path_join(folder, L"dangling");
+		CHECK(make_dir(gone));
+		CHECK(_wsystem((L"cmd /c mklink /J \"" + dangling + L"\" \"" + gone + L"\" >NUL").c_str()) == 0);
+		CHECK(RemoveDirectoryW(gone.c_str()) != 0);
+		CHECK(!fs::exists(dangling, ec));  // リンク先は無い
+		{
+			WriteGuard block([&](const std::wstring &p, bool) { return !same_file(p, dangling); });
+			block.enable();
+			a->cleanup_temp_dir();
+		}
+		CHECK(dir_exists(path_join(folder, L".nikque-gui-temp-v1")));
+		CHECK(file_exists(path_join(folder, L".lock")));
+		RemoveDirectoryW(dangling.c_str());
+		fs::remove_all(folder, ec);
+	}
+
+	// G.5: アクセス許可を持たないドライブ（FAT32/exFAT 等）では DACL 取得・引き継ぎと権限警告を行わないこと。
+	{
+		struct ResetAclProbe {
+			~ResetAclProbe() { set_volume_acl_probe({}); }
+		} reset_probe;
+		auto a = make_app();
+		CHECK(volume_supports_acls(a->temp_dir_));
+		const auto file = path_join(a->temp_dir_, L"no_acl_warn.txt");
+		CHECK(write_file(file, "v1"));
+		auto get_control = [&] {
+			DWORD bytes = 0;
+			GetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, nullptr, 0, &bytes);
+			std::vector<BYTE> data(bytes);
+			SECURITY_DESCRIPTOR_CONTROL control{};
+			DWORD rev = 0;
+			if (bytes && GetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, data.data(), bytes, &bytes))
+				GetSecurityDescriptorControl(data.data(), &control, &rev);
+			return control;
+		};
+		auto protect_dacl = [&] {
+			DWORD bytes = 0;
+			GetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, nullptr, 0, &bytes);
+			std::vector<BYTE> data(bytes);
+			PACL acl = nullptr;
+			BOOL present = FALSE, defaulted = FALSE;
+			CHECK(bytes && GetFileSecurityW(file.c_str(), DACL_SECURITY_INFORMATION, data.data(), bytes, &bytes));
+			CHECK(GetSecurityDescriptorDacl(data.data(), &present, &acl, &defaulted) && present && acl);
+			auto mutable_path = file;
+			if (acl)
+				CHECK(SetNamedSecurityInfoW(mutable_path.data(), SE_FILE_OBJECT,
+				                            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, acl,
+				                            nullptr) == ERROR_SUCCESS);
+		};
+		// ACL 対応ドライブ（NTFS）: 保護された DACL を引き継ぎ、警告なし。
+		protect_dacl();
+		CHECK((get_control() & SE_DACL_PROTECTED) != 0);
+		a->log_.clear();
+		CHECK(a->replace_path_or_say(file, 0));
+		if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_.front().from, "v2"));
+		CHECK(a->finish_moves(0));
+		CHECK((get_control() & SE_DACL_PROTECTED) != 0);
+		CHECK(!logged(*a, lang::f("log.file_permissions", {file})));
+		std::string text;
+		CHECK(read_file(file, &text) && text == "v2");
+
+		// ACL 非対応ドライブを模擬: DACL 取得・引き継ぎをスキップし、警告も出ずに置換が成功する。
+		set_volume_acl_probe([](const std::wstring &) -> std::optional<bool> { return false; });
+		CHECK(!volume_supports_acls(file));
+		a->log_.clear();
+		CHECK(a->replace_path_or_say(file, 0));
+		if (!a->moves_after_job_.empty()) CHECK(write_file(a->moves_after_job_.front().from, "v3"));
+		CHECK(a->finish_moves(0));
+		CHECK((get_control() & SE_DACL_PROTECTED) == 0);
+		CHECK(!logged(*a, lang::f("log.file_permissions", {file})));
+		CHECK(read_file(file, &text) && text == "v3");
+	}
+}
+
 int main(int argc, char **argv)
 {
 	wchar_t exe[MAX_PATH * 4];
@@ -6067,6 +6520,13 @@ int main(int argc, char **argv)
 		test_script_output_words();
 		test_book_and_compare();
 		test_book_guard_not_too_strict();
+		test_own_book_save_via_temp();
+		test_list_book_delete_on_ui_thread();
+		test_safe_engine_settings_strict();
+		test_is_full_path_win();
+		test_book_and_aux_conflict_edge_cases();
+		test_unreachable_share_cache();
+		test_temp_dir_broken_link_and_no_acl_volume();
 		std::error_code ec;
 		std::filesystem::remove_all(run_temp, ec);
 		std::printf("%d failures\n", failures);
@@ -6220,8 +6680,20 @@ int main(int argc, char **argv)
 	test_script_failures();
 	test_book_and_compare();
 	test_book_guard_not_too_strict();
+	std::printf("%s\n", "test_own_book_save_via_temp");
+	test_own_book_save_via_temp();
+	std::printf("%s\n", "test_list_book_delete_on_ui_thread");
+	test_list_book_delete_on_ui_thread();
+	std::printf("%s\n", "test_safe_engine_settings_strict");
+	test_safe_engine_settings_strict();
+	std::printf("%s\n", "test_is_full_path_win");
+	test_is_full_path_win();
+	std::printf("%s\n", "test_book_and_aux_conflict_edge_cases");
+	test_book_and_aux_conflict_edge_cases();
 	std::printf("%s\n", "test_unreachable_share_cache");
 	test_unreachable_share_cache();
+	std::printf("%s\n", "test_temp_dir_broken_link_and_no_acl_volume");
+	test_temp_dir_broken_link_and_no_acl_volume();
 	test_close_waits_for_save();
 	std::printf("%s\n", "test_save_failed");
 	test_save_failed();

@@ -416,7 +416,7 @@ public:
 	HWND hwnd_ = nullptr;
 	HINSTANCE inst_ = nullptr;
 	std::wstring exe_dir_, ini_path_, temp_dir_;
-	WriteGuard write_guard_{[this](const std::wstring &path) { return book_conflict(path, true).empty(); }};
+	WriteGuard write_guard_{[this](const std::wstring &path, bool allow_own_book) { return book_conflict(path, !allow_own_book).empty(); }};
 	FileLock temp_lock_;  // held on temp_dir_\.lock while running so other windows never delete it
 	Ini ini_;
 	KeyMap keys_;
@@ -1088,5 +1088,9 @@ std::wstring play_bar_text(const App &app);
 void reset_unreachable_share_cache();
 void set_unreachable_share_clock(std::function<std::chrono::steady_clock::time_point()> clock);
 size_t unreachable_share_probe_count();
+#ifdef _WIN32
+bool volume_supports_acls(const std::wstring &path);
+void set_volume_acl_probe(std::function<std::optional<bool>(const std::wstring &)> probe);
+#endif
 
 }  // namespace ng
