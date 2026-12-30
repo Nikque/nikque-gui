@@ -314,7 +314,8 @@ bool volume_supports_acls(const std::wstring &path)
 }
 #endif
 
-std::wstring App::book_conflict(const std::wstring &path, bool include_own) const
+std::wstring App::book_conflict(const std::wstring &path, bool include_own,
+                                const std::vector<std::wstring> &inputs) const
 {
 	namespace fs = std::filesystem;
 	enum class ResolveKind { Ok, DetachedDrive, UnreachableShare, Failed };
@@ -431,6 +432,25 @@ std::wstring App::book_conflict(const std::wstring &path, bool include_own) cons
 	// book_file は未指定のときだけ、旧版を含む実際のエンジンの既定名を返す。
 	if (matches(book_file(other)))
 		return error(lang::t(other == EngineKind::Newedax ? "engine.newedax" : "engine.nikque"));
+	if (!inputs.empty()) {
+		auto overwrite = [&](const std::wstring &input) {
+			auto reason = lang::f("err.settings_overwrite", {path, input});
+			return reason.empty() ? unknown() : reason;
+		};
+		for (const auto &input : inputs)
+			if (!input.empty() && matches(input)) return overwrite(input);
+		// 開いていない棋譜でも、専用の拡張子がある既存ファイルはログで消さない。
+		// .txt は通常のログにも使うため、上で入力として判明したものだけを守る。
+		if (present) {
+#ifdef _WIN32
+			const auto ext = lower(narrow(target.extension().wstring()));
+#else
+			const auto ext = lower(target.extension().string());
+#endif
+			if (ext == ".ggf" || ext == ".sgf" || ext == ".pgn" || ext == ".wtb" || ext == ".edx")
+				return overwrite(path);
+		}
+	}
 	return failed ? unknown() : std::wstring();
 }
 
@@ -604,7 +624,10 @@ std::optional<std::string> App::engine_path_or_say(const std::wstring &path, Fil
 		}
 	};
 	if (use == FileUse::Read) {
-		if (auto p = engine_path(path, true)) return p;
+		if (auto p = engine_path(path, true)) {
+			if (staged && role == 2) staged->direct_reads.push_back(path);
+			return p;
+		}
 	}
 	if (use == FileUse::Direct) {
 		// (the file keeps its own name there: the engine writes another file and renames it to the name it was given, so
@@ -1009,7 +1032,7 @@ bool App::start_tool(const std::string &commands, const std::wstring &label, Job
 		message(lang::t("tool.busy"), MB_ICONINFORMATION);
 		return false;
 	}
-	if (!engine_files_ok(kind_)) return false;
+	if (!engine_files_ok(kind_, files)) return false;
 	const std::wstring exe = engine_exe();
 	EngineSlot &s = eng_[2];
 	s.proc.close(0);

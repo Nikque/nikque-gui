@@ -719,5 +719,8 @@ ask.other_book=選擇其他檔案嗎？
 err.book_save_conflict=不能覆寫其他引擎的 book。
 err.compare_start=無法啟動比較引擎。
 log.engine_option_file_skip=警告：找不到或無法讀取設定中的 option-file（仍將繼續啟動）：{0}
-log.engine_option_file_depth=警告：未檢查巢狀的 option-file（仍將繼續啟動）：{0}
-log.engine_log_encoding=警告：設定中的記錄輸出路徑無法轉換為目前編碼（仍將繼續啟動）：{0}（{1}）
+err.settings_read=無法啟動引擎：{0}（找不到或無法讀取設定中的 option-file）
+err.settings_depth=無法啟動引擎：{0}（option-file > 16）
+err.settings_cycle=無法啟動引擎：{0}（option-file ↻）
+err.settings_path=無法啟動引擎：{0}（無法確認此檔案路徑 {1}）
+err.settings_overwrite=無法啟動引擎：{0}（記錄輸出路徑 = {1}）

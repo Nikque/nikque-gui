@@ -719,5 +719,8 @@ ask.other_book=Choose another file?
 err.book_save_conflict=Cannot save over another engine's book.
 err.compare_start=Could not start the comparison engine.
 log.engine_option_file_skip=Warning: option-file could not be found or read (starting anyway): {0}
-log.engine_option_file_depth=Warning: nested option-file was not checked (starting anyway): {0}
-log.engine_log_encoding=Warning: log file path in settings could not be converted to the current encoding (starting anyway): {0} ({1})
+err.settings_read=Could not start the engine: {0} (option-file could not be found or read)
+err.settings_depth=Could not start the engine: {0} (option-file > 16)
+err.settings_cycle=Could not start the engine: {0} (option-file ↻)
+err.settings_path=Could not start the engine: {0} (Could not verify this file path {1})
+err.settings_overwrite=Could not start the engine: {0} (log file path = {1})

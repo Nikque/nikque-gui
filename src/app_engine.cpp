@@ -143,32 +143,53 @@ static bool conflicts_with_book_aux_file(const App &app, const std::wstring &tar
 	return false;
 }
 
-// 起動時にエンジン自身が読む二つの設定。ログを開くのは命令の受信より早い。
-// options の settings_parse_line と同じ区切りで読み、option-file は 1 段だけたどる。
-static bool safe_engine_settings(App &app, const std::wstring &dir, const std::wstring &path, int depth = 0)
+namespace {
+
+struct EngineSettings {
+	EngineKind kind;
+	std::vector<std::wstring> inputs, logs;
+	std::vector<std::filesystem::path> active;
+	// 同じ設定を何度も参照する場合も、より深い位置から読む時だけ上限を調べ直す。
+	std::unordered_map<std::filesystem::path, size_t> checked;
+};
+
+// edax.ini と config.ini は省略できる。明示した参照はすべて作業フォルダー基準で読む。
+// 翻訳が空でも起動を許さない。成功した時だけ値を返さない。
+std::optional<std::wstring> settings_error(App &app, const std::wstring &dir, const std::wstring &path,
+                                          EngineSettings &settings)
 {
-	std::error_code ec;
+	namespace fs = std::filesystem;
+	const auto unreadable = [&] { return lang::f("err.settings_read", {path}); };
+	const auto depth = settings.active.size();
+	if (depth >= 16) return lang::f("err.settings_depth", {path});
 #ifdef _WIN32
-	const bool exists = std::filesystem::exists(path, ec);
+	const fs::path file(path);
 #else
-	const bool exists = std::filesystem::exists(narrow(path), ec);
+	const fs::path file(narrow(path));
 #endif
-	if (ec) return false;
-	if (!exists) {
-		if (depth > 0) {
-			app.log(lang::f("log.engine_option_file_skip", {path}));
-			return true;
-		}
-		return true;
+	std::error_code ec;
+	if (!fs::exists(file, ec)) {
+		if (ec || fs::symlink_status(file, ec).type() != fs::file_type::not_found) return unreadable();
+		if (depth > 0) app.log(lang::f("log.engine_option_file_skip", {path}));
+		return {};
 	}
-	if (!app.book_conflict(path, true).empty()) return false;
+	if (!fs::is_regular_file(file, ec)) return unreadable();
+	if (auto reason = app.book_conflict(path, true); !reason.empty()) return reason;
+	const auto real = fs::canonical(file, ec);
+	if (ec) return unreadable();
+	for (const auto &ancestor : settings.active) {
+		if (fs::equivalent(real, ancestor, ec)) return lang::f("err.settings_cycle", {path});
+		if (ec) return unreadable();
+	}
+	if (auto it = settings.checked.find(real); it != settings.checked.end() && it->second >= depth) return {};
+	settings.active.push_back(real);
 	std::string text;
-	if (!read_file(path, &text) || file_size(path) != text.size()) return false;
+	if (!read_file(path, &text) || file_size(path) != text.size()) return unreadable();
 #ifdef _WIN32
 	// Windows のエンジンはテキストモード（"r"）のため、最初の Ctrl-Z (0x1A) までしか読まない。
 	if (const auto eof = text.find('\x1a'); eof != text.npos) text.resize(eof);
 #endif
-	if (text.find('\0') != text.npos) return false;
+	if (text.find('\0') != text.npos) return unreadable();
 	for (size_t at = 0; at < text.size();) {
 		const auto end = std::min(text.find('\n', at), text.size());
 		auto line = text.substr(at, end - at);
@@ -189,42 +210,38 @@ static bool safe_engine_settings(App &app, const std::wstring &dir, const std::w
 		}
 		if (key.ends_with('-')) key.pop_back();
 		if (key.starts_with("set-")) key.erase(0, 4);
-		if (key == "option-file" || key == "o") {
-			if (split == line.npos) continue;
-			const auto value = trim(line.substr(split + 1));
-			if (value.empty()) continue;
-			const auto decoded = decode_text(value, engine_code_page());
-			const auto name = decoded ? *decoded : engine_text(value);
-			if (depth >= 1) {
-				app.log(lang::f("log.engine_option_file_depth", {name}));
-				continue;
-			}
-#ifndef _WIN32
-			if (!decoded) return false;
-#endif
-			const auto next = resolve_engine_path(dir, name);
-			if (!next) return false;
-			if (!safe_engine_settings(app, dir, *next, depth + 1)) return false;
-			continue;
-		}
-		if (!key.ends_with("-log-file") || split == line.npos) continue;
-		const auto value = trim(line.substr(split + 1));
+		const bool include = key == "option-file" || key == "o";
+		const bool input = key == "book-file" || key == "eval-file" || key == "game-file" ||
+		                   key == "pc-file" || key == "endorder-file";
+		if (!include && !input && !key.ends_with("-log-file")) continue;
+		if (split == line.npos) continue;
+		auto value = trim(line.substr(split + 1));
 		if (value.empty()) continue;
+		// settings_parse_line はファイル名でも予約語を小文字にする。
+		const auto word = lower(value);
+		if (word == "auto" || word == "on" || word == "off" || word == "true" || word == "false" ||
+		    word == "yes" || word == "no" ||
+		    (settings.kind == EngineKind::Nikque18 && (word == "standard" || word == "refit"))) value = word;
 		const auto decoded = decode_text(value, engine_code_page());
-		const auto name = decoded ? *decoded : engine_text(value);
-#ifndef _WIN32
-		if (!decoded) return false;
-#endif
-		if (!decoded) app.log(lang::f("log.engine_log_encoding", {path, widen(key)}));
-		const auto target = resolve_engine_path(dir, name);
-		if (!target) return false;
-		if (!app.book_conflict(*target, true).empty() || app.engine_aux_conflict(*target, false) ||
-		    conflicts_with_book_aux_file(app, *target)) return false;
+		if (!decoded) return lang::f("err.settings_path", {path, widen(key)});
+		const auto target = resolve_engine_path(dir, *decoded);
+		if (!target) return lang::f("err.settings_path", {path, widen(key)});
+		if (include) {
+			if (auto reason = settings_error(app, dir, *target, settings)) return reason;
+		} else if (input) {
+			settings.inputs.push_back(*target);
+		} else {
+			settings.logs.push_back(*target);
+		}
 	}
-	return true;
+	settings.active.pop_back();
+	settings.checked[real] = depth;
+	return {};
 }
 
-bool App::engine_files_ok(EngineKind k)
+}  // namespace
+
+bool App::engine_files_ok(EngineKind k, const JobFiles *files)
 {
 	const std::wstring exe = engine_exe(k);
 	if (exe.empty() || !file_exists(exe)) {
@@ -239,10 +256,35 @@ bool App::engine_files_ok(EngineKind k)
 	}
 	const auto folder = engine_dir(k);
 	const auto exe_folder = exe.substr(0, exe.find_last_of(L"\\/"));
-	if (!safe_engine_settings(*this, folder, path_join(folder, L"edax.ini")) ||
-	    !safe_engine_settings(*this, folder, path_join(exe_folder, L"config.ini"))) {
-		log(lang::t("err.book_save_conflict"));
-		return false;
+	EngineSettings settings{};
+	settings.kind = k;
+	settings.inputs = {engine_eval(kind_), engine_eval(other_kind()), list_file_, path_join(folder, L"data\\game.ggf"),
+	                   path_join(folder, L"data\\eval.dat"), path_join(folder, L"data\\book.dat")};
+	if (files) {
+		auto &inputs = settings.inputs;
+		inputs.insert(inputs.end(), files->direct_reads.begin(), files->direct_reads.end());
+		inputs.insert(inputs.end(), files->writes.begin(), files->writes.end());
+		for (const auto &read : files->reads) {
+			inputs.push_back(read.source);
+			inputs.insert(inputs.end(), read.files.begin(), read.files.end());
+		}
+	}
+	for (const auto &path : {path_join(folder, L"edax.ini"), path_join(exe_folder, L"config.ini")}) {
+		if (auto reason = settings_error(*this, folder, path, settings)) {
+			log(reason->empty() ? L"option-file: " + path : *reason);
+			return false;
+		}
+	}
+	// 入力名はログ名より後や別の設定ファイルで指定されることもある。
+	for (const auto &target : settings.logs) {
+		if (auto reason = book_conflict(target, true, settings.inputs); !reason.empty()) {
+			log(reason);
+			return false;
+		}
+		if (engine_aux_conflict(target, false) || conflicts_with_book_aux_file(*this, target)) {
+			log(lang::f("log.start_failed", {target, lang::t("err.book_save_conflict")}));
+			return false;
+		}
 	}
 	return true;
 }

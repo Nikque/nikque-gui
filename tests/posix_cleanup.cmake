@@ -66,7 +66,7 @@ if(NOT lang_ja MATCHES "log\\.file_permissions=警告：[^\n]*：\\{0\\}")
     message(SEND_ERROR "ja.txt の log.file_permissions を「警告：…：{0}」の書式にそろえること")
 endif()
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../lang/zh-Hant.txt" lang_hant)
-if(lang_hant MATCHES "log\\.engine_log_encoding=[^\n]*日誌" OR
-   NOT lang_hant MATCHES "log\\.engine_log_encoding=[^\n]*記錄")
-    message(SEND_ERROR "zh-Hant.txt の log.engine_log_encoding を「記錄」にそろえること")
+if(lang_hant MATCHES "err\\.settings_overwrite=[^\n]*日誌" OR
+   NOT lang_hant MATCHES "err\\.settings_overwrite=[^\n]*記錄")
+    message(SEND_ERROR "zh-Hant.txt の err.settings_overwrite を「記錄」にそろえること")
 endif()

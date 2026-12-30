@@ -1935,12 +1935,18 @@ static void test_unreachable_share_cache()
 	CHECK(!a->engine_files_ok(EngineKind::Newedax));
 	CHECK(write_file(sub, "ui-log-file = ok.log\n") && a->engine_files_ok(EngineKind::Newedax));
 	CHECK(write_file(deep, "ui-log-file = own.dat\n") && write_file(sub, "option-file = deep.ini\n"));
-	CHECK(a->engine_files_ok(EngineKind::Newedax));
-	CHECK(write_file(cfg, "o = nonexistent.ini\n") && a->engine_files_ok(EngineKind::Newedax));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(deep, "ui-log-file = ok.log\n") && a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(deep, "o = .\\SUB.ini\n") && !a->engine_files_ok(EngineKind::Newedax));
+	for (const auto &file : {deep, cfg}) {
+		a->log_.clear();
+		CHECK(write_file(file, "o = nonexistent.ini\n"));
+		CHECK(a->engine_files_ok(EngineKind::Newedax));
+		CHECK(logged(*a, lang::f("log.engine_option_file_skip", {path_join(root, L"nonexistent.ini")})));
+	}
 	a->log_.clear();
-	CHECK(write_file(cfg, "ui-log-file = \x81\x7f.log\n") && a->engine_files_ok(EngineKind::Newedax));
-	if (acp(engine_text("\x81\x7f.log")) != "\x81\x7f.log")
-		CHECK(logged(*a, lang::f("log.engine_log_encoding", {cfg, L"ui-log-file"})));
+	CHECK(write_file(cfg, "ui-log-file = \x81\x7f.log\n"));
+	CHECK(a->engine_files_ok(EngineKind::Newedax) == decode_text("\x81\x7f.log", engine_code_page()).has_value());
 	DeleteFileW(deep.c_str());
 	DeleteFileW(sub.c_str());
 	DeleteFileW(cfg.c_str());
@@ -2090,7 +2096,7 @@ static void test_book_and_compare()
 	CHECK(write_file(config, "set UI_LOG_FILE = alias.dat\n"));
 	CHECK(!a->engine_files_ok(EngineKind::Newedax));
 	CHECK(write_file(config, "ui-log-file = ordinary.log\n") && a->engine_files_ok(EngineKind::Newedax));
-	// G19: option-file は 1 段だけたどり、無い・読めない先や文字コードに直せないログ先は警告だけで起動する。
+	// 別名の book も入れ子の深さによらず守る。
 	const auto sub_opt = path_join(heath, L"sub.ini");
 	const auto deep_opt = path_join(heath, L"deep.ini");
 	CHECK(write_file(sub_opt, "ui-log-file = alias.dat\n"));
@@ -2101,8 +2107,7 @@ static void test_book_and_compare()
 	CHECK(write_file(deep_opt, "ui-log-file = alias.dat\n"));
 	CHECK(write_file(sub_opt, "option-file = deep.ini\n"));
 	a->log_.clear();
-	CHECK(a->engine_files_ok(EngineKind::Newedax));
-	CHECK(logged(*a, lang::f("log.engine_option_file_depth", {L"deep.ini"})));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
 	CHECK(write_file(config, "o = missing-opt.ini\n"));
 	a->log_.clear();
 	CHECK(a->engine_files_ok(EngineKind::Newedax));
@@ -2113,9 +2118,7 @@ static void test_book_and_compare()
 	CHECK(!a->engine_files_ok(EngineKind::Newedax));
 	CHECK(write_file(config, "ui-log-file = \x81\x7f.log\n"));
 	a->log_.clear();
-	CHECK(a->engine_files_ok(EngineKind::Newedax));
-	if (acp(engine_text("\x81\x7f.log")) != "\x81\x7f.log")
-		CHECK(logged(*a, lang::f("log.engine_log_encoding", {config, L"ui-log-file"})));
+	CHECK(a->engine_files_ok(EngineKind::Newedax) == decode_text("\x81\x7f.log", engine_code_page()).has_value());
 	CHECK(DeleteFileW(deep_opt.c_str()));
 	CHECK(DeleteFileW(sub_opt.c_str()));
 	CHECK(DeleteFileW(config.c_str()));
@@ -6057,7 +6060,7 @@ static void test_list_book_delete_on_ui_thread()
 	CHECK(!path_exists(file2));
 }
 
-// C: safe_engine_settings の厳格化（在るのに確かめられない時は断る、無い時は警告で通す、\sub.ini、CP932 重複字、0x1A、ログ先の aux）。
+// 設定の参照先、\sub.ini、CP932 重複字、0x1A、ログ先の途中保存を調べる。
 static void test_safe_engine_settings_strict()
 {
 	auto a = make_app();
@@ -6160,11 +6163,59 @@ static void test_safe_engine_settings_strict()
 		a->ini_.set("nikque", "book", narrow(other_book));
 	}
 
-	// 9) 無い option-file は警告だけで起動する（変えない）。
+	// 9) 参照先が無ければ警告を記録してそのまま起動する。
 	a->log_.clear();
 	CHECK(write_file(cfg, "option-file = no-such-file.ini\n"));
 	CHECK(a->engine_files_ok(EngineKind::Newedax));
 	CHECK(logged(*a, lang::f("log.engine_option_file_skip", {path_join(heath, L"no-such-file.ini")})));
+
+	// 相対名の基準は入れ子でもエンジンの作業フォルダー。兄弟からの再読は循環ではない。
+	const auto deep = path_join(nikque, L"nested settings.ini");
+	CHECK(write_file(cfg, "o sub.ini\no SUB.ini\n"));
+	CHECK(write_file(sub, "\xef\xbb\xbfSET Option_File　＝ ..\\nikque\\nested settings.ini # 注釈\n"));
+	CHECK(write_file(deep, "ui-log-file = ok.log\n") && a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(deep, "UI_LOG_FILE .\\OWN.DAT\n") && !a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(deep, "o .\\SUB.ini\n") && !a->engine_files_ok(EngineKind::Newedax));
+	const auto weights = path_join(heath, L"evaluation weights.bin");
+	CHECK(write_file(weights, "weights"));
+	a->ini_.set("newedax", "eval", narrow(weights));
+	a->list_file_ = path_join(heath, L"games.custom");
+	CHECK(write_file(a->list_file_, "games"));
+	CHECK(write_file(deep, "search-log-file = evaluation weights.bin\n") && !a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(deep, "ggs-log-file = GAMES.custom\n") && !a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(deep, "ui-log-file = record.bin\n") && write_file(cfg, "o sub.ini\ngame-file = record.bin\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(path_join(heath, L"match.GGF"), "games") && write_file(deep, "ui-log-file = match.ggf\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax));
+	const auto games = path_join(heath, L"input.txt");
+	App::JobFiles files;
+	CHECK(write_file(games, "games") && a->engine_path_or_say(games, App::FileUse::Read, 2, &files));
+	CHECK(write_file(deep, "ui-log-file = input.txt\n"));
+	CHECK(!a->engine_files_ok(EngineKind::Newedax, &files));
+	CHECK(write_file(deep, "ui-log-file = ok.log\n") && a->engine_files_ok(EngineKind::Newedax, &files));
+	files.cancel();
+	wchar_t short_name[MAX_PATH];
+	const auto len = GetShortPathNameW(weights.c_str(), short_name, MAX_PATH);
+	if (len && len < MAX_PATH && !same_file(short_name, weights)) {
+		CHECK(write_file(deep, "ui-log-file = " + narrow(file_name(short_name)) + "\n"));
+		CHECK(!a->engine_files_ok(EngineKind::Newedax));
+		std::puts("8.3 option-file OK");
+	} else {
+		// 短い名前を発行しないドライブでも、同じ実体を指す別名を試す。
+		CHECK(CreateHardLinkW(path_join(heath, L"EVALUA~1.BIN").c_str(), weights.c_str(), nullptr));
+		CHECK(write_file(deep, "ui-log-file = evalua~1.bin\n") && !a->engine_files_ok(EngineKind::Newedax));
+		std::puts("8.3 option-file 代替：ハードリンク");
+	}
+	// edax.ini を含めて 16 個。最後のログも検査し、17 個目は断る。
+	for (int i = 1; i < 16; ++i) {
+		const auto here = i == 1 ? cfg : path_join(heath, std::to_wstring(i) + L".ini");
+		CHECK(write_file(here, "o " + std::to_string(i + 1) + ".ini\n"));
+	}
+	const auto last = path_join(heath, L"16.ini");
+	CHECK(write_file(last, "ui-log-file = ok.log\n") && a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(last, "ui-log-file = own.dat\n") && !a->engine_files_ok(EngineKind::Newedax));
+	CHECK(write_file(sub, "ui-log-file = ok.log\n"));
+	CHECK(write_file(last, "o sub.ini\n") && !a->engine_files_ok(EngineKind::Newedax));
 
 	std::error_code ec;
 	std::filesystem::remove_all(root, ec);

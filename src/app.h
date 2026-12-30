@@ -541,6 +541,7 @@ public:
 		int job = 0;
 	};
 	struct JobFiles {
+		std::vector<std::wstring> direct_reads;  // 一時コピーを作らず道具に渡す入力
 		std::vector<PendingMove> moves;
 		std::vector<TempRead> reads;  // read-only copies: deleted on cancel or after the job ends
 		std::vector<std::wstring> writes;  // destination paths reserved once committed
@@ -552,6 +553,7 @@ public:
 		{
 			if (this != &other) {
 				cancel();
+				direct_reads = std::move(other.direct_reads);
 				moves = std::move(other.moves);
 				reads = std::move(other.reads);
 				writes = std::move(other.writes);
@@ -562,6 +564,7 @@ public:
 		void cancel();
 		void release()
 		{
+			direct_reads.clear();
 			moves.clear();
 			reads.clear();
 			writes.clear();
@@ -890,7 +893,8 @@ public:
 	// app_learn.cpp
 	std::wstring book_file() const { return book_file(kind_); }
 	std::wstring book_file(EngineKind k) const;
-	std::wstring book_conflict(const std::wstring &path, bool include_own = false) const;
+	std::wstring book_conflict(const std::wstring &path, bool include_own = false,
+	                           const std::vector<std::wstring> &inputs = {}) const;
 	std::string recent_book(int i) const;
 	std::wstring saved_base() const;  // the book name the engine names its files saved on the way after (".store", ...)
 	void learn_command(int id);
@@ -950,7 +954,7 @@ public:
 	std::wstring engine_eval(EngineKind k) const;
 	std::optional<std::wstring> engine_args(EngineKind k);
 	// the exe and the eval file of the engines of a kind are there (files, not folders); false: the log says which is not
-	bool engine_files_ok(EngineKind k);
+	bool engine_files_ok(EngineKind k, const JobFiles *files = nullptr);
 	void send(int role, const std::string &text);
 
 	// ---- app_tools.cpp: the tool engine, the book commands of the menus, the base commands, file dialogs
