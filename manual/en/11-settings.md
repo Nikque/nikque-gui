@@ -2,6 +2,12 @@
 
 [Contents](README.md) · Previous: [10. Command scripts](10-scripts.md) · Next: [12. Troubleshooting](12-troubleshooting.md)
 
+## Engine settings files
+
+If a log would overwrite a book, evaluation file or game record, the GUI explains the conflict and cancels engine startup.
+
+The GUI follows `option-file` references up to 16 levels including the initial file. It warns and skips missing references. A cycle, a deeper chain or an existing file that cannot be read stops startup.
+
 ## View
 
 The View menu:

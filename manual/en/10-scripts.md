@@ -2,6 +2,8 @@
 
 [Contents](README.md) · Previous: [9. Tools and files of games](09-tools.md) · Next: [11. Settings](11-settings.md)
 
+Scripts wait for an engine restart to finish before continuing. They stop if the comparison engine or a queued learning job fails to start.
+
 A command script is a UTF-8 text file with one command per line.
 
 - Input/Output → Run a command script… runs it from top to bottom.

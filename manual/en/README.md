@@ -26,8 +26,8 @@ nikque GUI is a Windows GUI for the Othello engines Edax v4.5.5-nikque (C versio
 
 Versions covered:
 
-- nikque GUI 0.43 (Windows, and trial versions for Mac, Linux and Android)
-- engines v4.5.5-nikque.39 and v4.5.5-heath.26.1 (the 64-slot build)
+- nikque GUI 0.44 (Windows, and trial versions for Mac, Linux and Android)
+- engines v4.5.5-nikque.40 and v4.5.5-heath.26.2 (the 64-slot build)
 - Making the book lighter requires v4.5.5-nikque.20 or newedax.5.
 - Writing the lines deviate walks requires v4.5.5-nikque.26, eval2.14 or newedax.11.
 - Everything else also works with v4.5.5-nikque.19 and newedax.4.

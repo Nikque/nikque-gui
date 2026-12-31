@@ -1,8 +1,10 @@
 # nikque GUI
 
-Windows 版 0.43 は、Edax v4.5.5-nikque.39 と Heath（旧名 newedax）v4.5.5-heath.26.1 を同梱しています。
+[修正一覧 / Release notes](docs/RELEASE-v0.44.md)
 
-The Windows 0.43 distribution bundles Edax v4.5.5-nikque.39 and Heath v4.5.5-heath.26.1 (formerly newedax).
+Windows 版 0.44 は、Edax v4.5.5-nikque.40 と Heath（旧名 newedax）v4.5.5-heath.26.2 を同梱しています。
+
+The Windows 0.44 distribution bundles Edax v4.5.5-nikque.40 and Heath v4.5.5-heath.26.2 (formerly newedax).
 
 [日本語](#日本語) · [English](#english)
 
@@ -44,7 +46,7 @@ Mac 版・Linux 版・Android 版：
 
 Visual Studio 2022（C++、x64）と CMake を使います。
 
-- `build.cmd`：`build\Release` にビルドし、単体テスト 6 本を実行します。
+- `build.cmd`：`build\Release` にビルドし、テスト 9 本を実行します。
 - `build.cmd measure`：計測用のビルド（`build-measure`）。
 - `tools\make_dist.ps1`：配布用の zip を作ります。
 - Mac 版：
@@ -99,7 +101,7 @@ Two engines (Edax nikque and Heath) are included. **No book is included**; to us
 
 Visual Studio 2022 (C++, x64) and CMake.
 
-- `build.cmd`: builds into `build\Release` and runs the 6 unit tests.
+- `build.cmd`: builds into `build\Release` and runs the 9 tests.
 - `build.cmd measure`: a build for measurements (`build-measure`).
 - `tools\make_dist.ps1`: makes the distribution zip.
 - Mac:

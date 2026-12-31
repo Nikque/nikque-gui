@@ -64,6 +64,10 @@ Book → Book contents to the log shows one of the following in the log:
 
 ## Another book, reading again
 
+Save As and scripts can no longer overwrite another engine’s book. To inspect that book, open a copy under a different name.
+
+Saving works as soon as an unavailable network share reconnects.
+
 - Book → Open another book…, Recent books: restarts the main engine with that book. You can also drag and drop a file onto the window.
 - Book → Read again: use this after the book file was changed outside the GUI.
 - Book → Use the book (B): when off, no book values are shown, only search values.
