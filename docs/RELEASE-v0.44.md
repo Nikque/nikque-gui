@@ -17,8 +17,6 @@ book を誤って上書きする操作を防ぎます。同梱のエンジンは
 - 一時ファイルのロックと後片付けを見直し、ほかのウィンドウが使っているファイルを残します。
 - book から棋譜リストを作るときは、処理を始める前に画面の設定を読み取ります。
 
-**未確認**：配布版での動作はまだ確認していません。
-
 ## English
 
 This version protects books against accidental overwrites. The bundled engines are v4.5.5-nikque.40 and v4.5.5-heath.26.2 (64 slots).
@@ -35,5 +33,3 @@ This version protects books against accidental overwrites. The bundled engines a
 
 - Temporary file locking and cleanup now preserve files in use by other windows.
 - When creating a game list from a book, the GUI reads the settings before starting the background task.
-
-**Unverified**: The release binaries have not been tested yet.
