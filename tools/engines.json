@@ -1,0 +1,48 @@
+{
+  "nikque": {
+    "repo": "Nikque/edax-reversi-AVX",
+    "tag": "v4.5.5-nikque.40",
+    "zip_name": "edax-4.5.5-nikque.40.zip",
+    "commit": "",
+    "zip_sha256": "",
+    "zip_size": null,
+    "eval": {
+      "eval.dat": {
+        "size": null,
+        "sha256": ""
+      }
+    },
+    "license_sha256": ""
+  },
+  "newedax": {
+    "repo": "Nikque/Heath",
+    "tag": "v4.5.5-heath.26.2",
+    "zip_name": "edax-4.5.5-heath.26.2-64.zip",
+    "commit": "",
+    "zip_sha256": "",
+    "zip_size": null,
+    "eval": {
+      "eval.dat": {
+        "size": null,
+        "sha256": ""
+      },
+      "eval.dat.tilt": {
+        "size": null,
+        "sha256": ""
+      },
+      "eval.dat.nn": {
+        "size": null,
+        "sha256": ""
+      },
+      "eval.dat.nnlo": {
+        "size": null,
+        "sha256": ""
+      },
+      "eval.dat.mpc": {
+        "size": null,
+        "sha256": ""
+      }
+    },
+    "license_sha256": ""
+  }
+}

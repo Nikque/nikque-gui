@@ -18,6 +18,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Engine release settings
+        id: engines
+        run: python3 tools/update_engines.py --github-output
+
       - name: GTK 3, a screen in memory, the fonts of the pictures
         run: |
           sudo apt-get update -q
@@ -42,15 +46,15 @@ jobs:
       - name: The source of newedax (the tag of its release)
         uses: actions/checkout@v4
         with:
-          repository: Nikque/Heath
-          ref: v4.5.5-heath.26.1
+          repository: ${{ steps.engines.outputs.newedax_repo }}
+          ref: ${{ steps.engines.outputs.newedax_tag }}
           path: ne
 
       - name: The source of Edax nikque (the tag of its release)
         uses: actions/checkout@v4
         with:
-          repository: Nikque/edax-reversi-AVX
-          ref: v4.5.5-nikque.39
+          repository: ${{ steps.engines.outputs.nikque_repo }}
+          ref: ${{ steps.engines.outputs.nikque_tag }}
           path: nk
 
       - name: Boost 1.92 (headers, for newedax)
@@ -73,11 +77,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v4.5.5-nikque.39 -R Nikque/edax-reversi-AVX -p 'edax-4.5.5-nikque.39.zip' -D dl
-          gh release download v4.5.5-heath.26.1 -R Nikque/Heath -p 'edax-4.5.5-heath.26.1-64.zip' -D dl
+          gh release download "${{ steps.engines.outputs.nikque_tag }}" -R "${{ steps.engines.outputs.nikque_repo }}" -p "${{ steps.engines.outputs.nikque_zip }}" -D dl
+          gh release download "${{ steps.engines.outputs.newedax_tag }}" -R "${{ steps.engines.outputs.newedax_repo }}" -p "${{ steps.engines.outputs.newedax_zip }}" -D dl
 
       - name: The distribution
-        run: BOOST_DIR="$PWD/boost/boost_1_92_0" bash tools/make_dist_linux.sh build/nikque-gui dl/edax-4.5.5-nikque.39.zip dl/edax-4.5.5-heath.26.1-64.zip ne nk
+        run: BOOST_DIR="$PWD/boost/boost_1_92_0" bash tools/make_dist_linux.sh build/nikque-gui "dl/${{ steps.engines.outputs.nikque_zip }}" "dl/${{ steps.engines.outputs.newedax_zip }}" ne nk
 
       - name: Run the distribution with a script
         run: |

@@ -1,24 +1,24 @@
-param(
+﻿param(
 	# the ZIPs of the engines as they are attached to their releases (not the bin\ of a worktree: the eval.dat in git is
 	# not the one of every release; newedax.13 needs the eval.dat of its own ZIP)
 	[Parameter(Mandatory)] [string]$NikqueZip,    # edax-4.5.5-nikque.<n>.zip
 	[Parameter(Mandatory)] [string]$NewedaxZip,   # edax-4.5.5-newedax.<n>-64.zip
-	# what the releases say (gh release view <tag> --json assets: the digest and the size; git ls-remote: the commit of the
-	# tag; the sizes of bin\data\eval.dat and, for Heath, of the four files next to it in the ZIP)
-	[string]$NikqueName = "v4.5.5-nikque.39",
-	[string]$NikqueSha = "b9387101025098370d700300e0c18728bb9072202db1b4c5bc51fb6b234d766e",
-	[long]$NikqueSize = 19013647,
-	[string]$NikqueCommit = "7ce7724fd30db6de4c9866bf2d68335d066eb89f",
-	[long]$NikqueEvalSize = 13952436,
-	[string]$NewedaxName = "v4.5.5-heath.26.1",
-	[string]$NewedaxSha = "6472ee1aa52d36521514bffef6c8177a96b913f89400bdd0d733c63f988cc068",
-	[long]$NewedaxSize = 111498239,
-	[string]$NewedaxCommit = "de3e23a5d0efed31777c325566a61b87ec097b99",
-	[long]$NewedaxEvalSize = 107612578,
-	[long]$NewedaxTiltSize = 688572,
-	[long]$NewedaxNnSize = 56698316,
-	[long]$NewedaxNnloSize = 56698316,
-	[long]$NewedaxMpcSize = 1375,
+	# values from tools\engines.json by default (override only when explicitly passed)
+	[string]$EnginesJson = "",
+	[string]$NikqueName = "",
+	[string]$NikqueSha = "",
+	[long]$NikqueSize = 0,
+	[string]$NikqueCommit = "",
+	[long]$NikqueEvalSize = 0,
+	[string]$NewedaxName = "",
+	[string]$NewedaxSha = "",
+	[long]$NewedaxSize = 0,
+	[string]$NewedaxCommit = "",
+	[long]$NewedaxEvalSize = 0,
+	[long]$NewedaxTiltSize = 0,
+	[long]$NewedaxNnSize = 0,
+	[long]$NewedaxNnloSize = 0,
+	[long]$NewedaxMpcSize = 0,
 	[string]$Out = "D:\nikque-gui\dist",
 	[string]$Eng = ""   # the new empty folder the ZIPs are unpacked in (default: $Out\engines-<version>)
 )
@@ -38,6 +38,43 @@ param(
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $root = Split-Path -Parent $PSScriptRoot
+if (-not $EnginesJson) { $EnginesJson = Join-Path $PSScriptRoot "engines.json" }
+if (-not (Test-Path $EnginesJson)) { throw "$EnginesJson not found" }
+$engCfg = Get-Content -Raw -Encoding UTF8 $EnginesJson | ConvertFrom-Json
+if (-not $NikqueName) { $NikqueName = [string]$engCfg.nikque.tag }
+if (-not $NikqueSha) { $NikqueSha = [string]$engCfg.nikque.zip_sha256 }
+if ($NikqueSize -le 0 -and $null -ne $engCfg.nikque.zip_size) { $NikqueSize = [long]$engCfg.nikque.zip_size }
+if (-not $NikqueCommit) { $NikqueCommit = [string]$engCfg.nikque.commit }
+if ($NikqueEvalSize -le 0 -and $null -ne $engCfg.nikque.eval.'eval.dat'.size) { $NikqueEvalSize = [long]$engCfg.nikque.eval.'eval.dat'.size }
+if (-not $NewedaxName) { $NewedaxName = [string]$engCfg.newedax.tag }
+if (-not $NewedaxSha) { $NewedaxSha = [string]$engCfg.newedax.zip_sha256 }
+if ($NewedaxSize -le 0 -and $null -ne $engCfg.newedax.zip_size) { $NewedaxSize = [long]$engCfg.newedax.zip_size }
+if (-not $NewedaxCommit) { $NewedaxCommit = [string]$engCfg.newedax.commit }
+if ($NewedaxEvalSize -le 0 -and $null -ne $engCfg.newedax.eval.'eval.dat'.size) { $NewedaxEvalSize = [long]$engCfg.newedax.eval.'eval.dat'.size }
+if ($NewedaxTiltSize -le 0 -and $null -ne $engCfg.newedax.eval.'eval.dat.tilt'.size) { $NewedaxTiltSize = [long]$engCfg.newedax.eval.'eval.dat.tilt'.size }
+if ($NewedaxNnSize -le 0 -and $null -ne $engCfg.newedax.eval.'eval.dat.nn'.size) { $NewedaxNnSize = [long]$engCfg.newedax.eval.'eval.dat.nn'.size }
+if ($NewedaxNnloSize -le 0 -and $null -ne $engCfg.newedax.eval.'eval.dat.nnlo'.size) { $NewedaxNnloSize = [long]$engCfg.newedax.eval.'eval.dat.nnlo'.size }
+if ($NewedaxMpcSize -le 0 -and $null -ne $engCfg.newedax.eval.'eval.dat.mpc'.size) { $NewedaxMpcSize = [long]$engCfg.newedax.eval.'eval.dat.mpc'.size }
+$missing = @()
+if (-not $NikqueName) { $missing += "nikque.tag" }
+if (-not $NikqueSha) { $missing += "nikque.zip_sha256" }
+if ($NikqueSize -le 0) { $missing += "nikque.zip_size" }
+if (-not $NikqueCommit) { $missing += "nikque.commit" }
+if ($NikqueEvalSize -le 0) { $missing += "nikque.eval.eval.dat.size" }
+if (-not $NewedaxName) { $missing += "newedax.tag" }
+if (-not $NewedaxSha) { $missing += "newedax.zip_sha256" }
+if ($NewedaxSize -le 0) { $missing += "newedax.zip_size" }
+if (-not $NewedaxCommit) { $missing += "newedax.commit" }
+if ($NewedaxEvalSize -le 0) { $missing += "newedax.eval.eval.dat.size" }
+if ($NewedaxTiltSize -le 0) { $missing += "newedax.eval.eval.dat.tilt.size" }
+if ($NewedaxNnSize -le 0) { $missing += "newedax.eval.eval.dat.nn.size" }
+if ($NewedaxNnloSize -le 0) { $missing += "newedax.eval.eval.dat.nnlo.size" }
+if ($NewedaxMpcSize -le 0) { $missing += "newedax.eval.eval.dat.mpc.size" }
+if ($missing.Count -gt 0) {
+	throw "$EnginesJson にエンジンの確定値がまだ入っていません（未設定: $($missing -join ', ')）。ビルド後に tools\update_engines.py で入れてください。"
+}
+$NikqueRepoUrl = "https://github.com/" + [string]$engCfg.nikque.repo
+$NewedaxRepoUrl = "https://github.com/" + [string]$engCfg.newedax.repo
 $cml = Get-Content -Raw (Join-Path $root "CMakeLists.txt")
 if ($cml -notmatch "project\(nikque_gui VERSION ([0-9.]+)") { throw "no version in CMakeLists.txt" }
 $ver = $Matches[1]
@@ -68,11 +105,11 @@ foreach ($p in $dst, $zip, $Eng) { if (Test-Path $p) { throw "$p is there (made 
 $Engines = [ordered]@{
 	nikque  = @{ Zip = $NikqueZip; Sha = $NikqueSha; Size = $NikqueSize
 		EvalFiles = [ordered]@{ "eval.dat" = $NikqueEvalSize }
-		Title = "Edax (C version, nikque)"; Repo = "https://github.com/Nikque/edax-reversi-AVX"; Tag = $NikqueName; Commit = $NikqueCommit }
+		Title = "Edax (C version, nikque)"; Repo = $NikqueRepoUrl; Tag = $NikqueName; Commit = $NikqueCommit }
 	newedax = @{ Zip = $NewedaxZip; Sha = $NewedaxSha; Size = $NewedaxSize
 		EvalFiles = [ordered]@{ "eval.dat" = $NewedaxEvalSize; "eval.dat.tilt" = $NewedaxTiltSize; "eval.dat.nn" = $NewedaxNnSize
 			"eval.dat.nnlo" = $NewedaxNnloSize; "eval.dat.mpc" = $NewedaxMpcSize }
-		Title = "Heath (formerly newedax, C++ version of Edax)"; Repo = "https://github.com/Nikque/Heath"; Tag = $NewedaxName; Commit = $NewedaxCommit }
+		Title = "Heath (formerly newedax, C++ version of Edax)"; Repo = $NewedaxRepoUrl; Tag = $NewedaxName; Commit = $NewedaxCommit }
 }
 $engineFiles = @(
 	@("bin/wEdax-x86-64-v4.exe", "wEdax-x86-64-v4.exe"),
@@ -89,7 +126,7 @@ New-Item -ItemType Directory $Eng | Out-Null
 foreach ($k in $Engines.Keys) {
 	$en = $Engines[$k]
 	$z = Get-Item $en.Zip
-	# the ZIP is of the version named (edax-4.5.5-heath.26.1-64.zip for v4.5.5-heath.26.1): the values below are of that release
+	# the ZIP is of the version named (edax-4.5.5-heath.26.2-64.zip for v4.5.5-heath.26.2): the values below are of that release
 	$ver = $en.Tag -replace '^v', ''
 	if ($z.Name -notmatch ('^edax-' + [regex]::Escape($ver) + '(?:-\d+)?\.zip$')) { throw "$($z.Name) is not the ZIP of $($en.Tag) (give -${k}Name and the values of its release)" }
 	$h = (Get-FileHash -Algorithm SHA256 $z.FullName).Hash.ToLower()

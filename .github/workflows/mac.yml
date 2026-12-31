@@ -31,18 +31,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Engine release settings
+        id: engines
+        run: python3 tools/update_engines.py --github-output
+
       - name: The source of Edax nikque
         uses: actions/checkout@v4
         with:
-          repository: Nikque/edax-reversi-AVX
-          ref: v4.5.5-nikque.39
+          repository: ${{ steps.engines.outputs.nikque_repo }}
+          ref: ${{ steps.engines.outputs.nikque_tag }}
           path: nk
 
       - name: The source of newedax (the tag of its release)
         uses: actions/checkout@v4
         with:
-          repository: Nikque/Heath
-          ref: v4.5.5-heath.26.1
+          repository: ${{ steps.engines.outputs.newedax_repo }}
+          ref: ${{ steps.engines.outputs.newedax_tag }}
           path: ne
 
       - name: Boost 1.92 (headers, for newedax)
@@ -65,13 +69,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v4.5.5-nikque.39 -R Nikque/edax-reversi-AVX -p 'edax-4.5.5-nikque.39.zip' -D dl
-          gh release download v4.5.5-heath.26.1 -R Nikque/Heath -p 'edax-4.5.5-heath.26.1-64.zip' -D dl
+          gh release download "${{ steps.engines.outputs.nikque_tag }}" -R "${{ steps.engines.outputs.nikque_repo }}" -p "${{ steps.engines.outputs.nikque_zip }}" -D dl
+          gh release download "${{ steps.engines.outputs.newedax_tag }}" -R "${{ steps.engines.outputs.newedax_repo }}" -p "${{ steps.engines.outputs.newedax_zip }}" -D dl
 
       - name: Train and verify native PGO engines
         run: |
           test "$(uname -m)" = "${{ matrix.cpu }}"
-          BOOST_DIR="$PWD/boost/boost_1_92_0" bash tools/make_dist_mac.sh --train dl/edax-4.5.5-nikque.39.zip dl/edax-4.5.5-heath.26.1-64.zip ne nk pgo
+          BOOST_DIR="$PWD/boost/boost_1_92_0" bash tools/make_dist_mac.sh --train "dl/${{ steps.engines.outputs.nikque_zip }}" "dl/${{ steps.engines.outputs.newedax_zip }}" ne nk pgo
 
       - name: Keep native PGO engines and evidence
         uses: actions/upload-artifact@v4
@@ -86,6 +90,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Engine release settings
+        id: engines
+        run: python3 tools/update_engines.py --github-output
+
       - name: Build
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
@@ -99,8 +107,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release download v4.5.5-nikque.39 -R Nikque/edax-reversi-AVX -p 'edax-4.5.5-nikque.39.zip' -D dl
-          gh release download v4.5.5-heath.26.1 -R Nikque/Heath -p 'edax-4.5.5-heath.26.1-64.zip' -D dl
+          gh release download "${{ steps.engines.outputs.nikque_tag }}" -R "${{ steps.engines.outputs.nikque_repo }}" -p "${{ steps.engines.outputs.nikque_zip }}" -D dl
+          gh release download "${{ steps.engines.outputs.newedax_tag }}" -R "${{ steps.engines.outputs.newedax_repo }}" -p "${{ steps.engines.outputs.newedax_zip }}" -D dl
 
       - name: Get both native PGO builds
         uses: actions/download-artifact@v4
@@ -110,7 +118,7 @@ jobs:
           path: pgo
 
       - name: The distribution
-        run: PGO_MAC_DIR="$PWD/pgo" bash tools/make_dist_mac.sh "build/nikque GUI.app" dl/edax-4.5.5-nikque.39.zip dl/edax-4.5.5-heath.26.1-64.zip
+        run: PGO_MAC_DIR="$PWD/pgo" bash tools/make_dist_mac.sh "build/nikque GUI.app" "dl/${{ steps.engines.outputs.nikque_zip }}" "dl/${{ steps.engines.outputs.newedax_zip }}"
 
       - name: Run the distribution with a script
         run: |

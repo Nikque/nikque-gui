@@ -16,19 +16,9 @@ EXE=$1 NZIP=$2 EZIP=$3 NESRC=$(cd "$4" && pwd) NKSRC=$(cd "$5" && pwd)
 [ -d "${BOOST_DIR:-}/boost" ] || { echo "BOOST_DIR: the folder of Boost 1.92 (its headers) for newedax"; exit 1; }
 CXX=${CXX:-g++}
 CC=${CXX/g++/gcc}
-NIKQUE_TAG=v4.5.5-nikque.39
-NIKQUE_SHA=b9387101025098370d700300e0c18728bb9072202db1b4c5bc51fb6b234d766e
-NIKQUE_SIZE=19013647
-NIKQUE_COMMIT=7ce7724fd30db6de4c9866bf2d68335d066eb89f
-NIKQUE_EVAL=13952436
-NEWEDAX_TAG=v4.5.5-heath.26.1
-NEWEDAX_SHA=6472ee1aa52d36521514bffef6c8177a96b913f89400bdd0d733c63f988cc068
-NEWEDAX_SIZE=111498239
-NEWEDAX_COMMIT=de3e23a5d0efed31777c325566a61b87ec097b99
-NEWEDAX_EVAL=107612578
-# the files Heath reads next to eval.dat (eval.dat.tilt and the others), with their sizes: all needed
-NEWEDAX_MORE="tilt nn nnlo mpc"
-NEWEDAX_MORE_SIZES="tilt:688572 nn:56698316 nnlo:56698316 mpc:1375"
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
+ENGINE_ENV=$(python3 "$SCRIPT_DIR/update_engines.py" --export-sh)
+eval "$ENGINE_ENV"
 ARCHS="x86-64-v4 x86-64-v3 x86-64"
 
 VER=$(sed -n 's/^project(nikque_gui VERSION \([0-9.]*\) .*/\1/p' CMakeLists.txt)
