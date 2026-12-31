@@ -3,46 +3,46 @@
     "repo": "Nikque/edax-reversi-AVX",
     "tag": "v4.5.5-nikque.40",
     "zip_name": "edax-4.5.5-nikque.40.zip",
-    "commit": "",
-    "zip_sha256": "",
-    "zip_size": null,
+    "commit": "61e35615b9864baf62b385ef99d18991fbcacf03",
+    "zip_sha256": "2265624f660b8db73dc4389cd0763daf8f6583dbc31f3fa28b5ecef560e61359",
+    "zip_size": 19126508,
     "eval": {
       "eval.dat": {
-        "size": null,
-        "sha256": ""
+        "size": 13952436,
+        "sha256": "f8b2299612d9fa4414157e70e932636e33111c2602d0c2fc382a7d90ef21b792"
       }
     },
-    "license_sha256": ""
+    "license_sha256": "0b383d5a63da644f628d99c33976ea6487ed89aaa59f0b3257992deac1171e6b"
   },
   "newedax": {
     "repo": "Nikque/Heath",
     "tag": "v4.5.5-heath.26.2",
     "zip_name": "edax-4.5.5-heath.26.2-64.zip",
-    "commit": "",
-    "zip_sha256": "",
-    "zip_size": null,
+    "commit": "9ee862b6cc50ac75fdef4e59a81195c9a962c200",
+    "zip_sha256": "a4d5b3eb401079803739dcbabc8afdf10838ba39329161e35c53dbde89d4f5a8",
+    "zip_size": 111640150,
     "eval": {
       "eval.dat": {
-        "size": null,
-        "sha256": ""
+        "size": 107612578,
+        "sha256": "32ff6adfb4f3198aa149d688ada39b7d626fe6de46b3961e65b666d5144a5eb7"
       },
       "eval.dat.tilt": {
-        "size": null,
-        "sha256": ""
+        "size": 688572,
+        "sha256": "7c741f4bed8931baefc79f0ab7754e0f849700fd8891c35c78d3e66aff5abbef"
       },
       "eval.dat.nn": {
-        "size": null,
-        "sha256": ""
+        "size": 56698316,
+        "sha256": "7de1447886d1096616c258967f176840e5580f19bce53668b85ca3277959a5b1"
       },
       "eval.dat.nnlo": {
-        "size": null,
-        "sha256": ""
+        "size": 56698316,
+        "sha256": "48efd2a37e4f3631753a4577cfd7678a18dab432605d3834a771683d66c33cc5"
       },
       "eval.dat.mpc": {
-        "size": null,
-        "sha256": ""
+        "size": 1375,
+        "sha256": "f1c525558412343be9769862f54f4e362b15b1a34f770b61db9aebdbe16568d3"
       }
     },
-    "license_sha256": ""
+    "license_sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
   }
 }
