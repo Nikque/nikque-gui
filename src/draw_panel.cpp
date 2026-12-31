@@ -12,6 +12,7 @@
 #include "app.h"
 #include "lang.h"
 #include "measure.h"
+#include "paths.h"
 
 namespace ng {
 
@@ -1025,6 +1026,13 @@ void draw_bar(App &app)
 	}
 }
 
+std::wstring learn_bar_text(const App &app, const std::wstring &elapsed)
+{
+	std::wstring txt = lang::f(app.learn_keeps_book_ ? "devexp.bar" : "learn.bar", {engine_text(app.learn_cmd_), app.learn_progress_, elapsed});
+	if (app.queue_running_) txt += L"　" + lang::f("queue.left", {std::to_wstring(app.learn_queue_.size())});
+	return txt;
+}
+
 void draw_log(App &app)
 {
 	const Theme &th = theme(app.design_);
@@ -1056,8 +1064,7 @@ void draw_log(App &app)
 		right = r.left - 10 * L.scale;
 	}
 	if (app.learning_) {
-		std::wstring txt = lang::f(app.learn_keeps_book_ ? "devexp.bar" : "learn.bar", {widen(app.learn_cmd_), app.learn_progress_, elapsed(app.learn_t0_)});
-		if (app.queue_running_) txt += L"　" + lang::f("queue.left", {std::to_wstring(app.learn_queue_.size())});
+		const std::wstring txt = learn_bar_text(app, elapsed(app.learn_t0_));
 		const float tw = std::min(gx.text_width(txt, f) + 4, (L.log.right - L.log.left) * 0.6f);
 		const RectF r{right - tw, L.log.bottom - rh - 2 * L.scale, right, L.log.bottom - 2 * L.scale};
 		gx.draw_text(txt, f, r, th.accent);

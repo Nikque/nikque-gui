@@ -1085,6 +1085,7 @@ void draw_cell(App &app, int sq, double t);
 void draw_bar(App &app);
 void draw_panel(App &app);
 void draw_log(App &app);
+std::wstring learn_bar_text(const App &app, const std::wstring &elapsed);
 // app_play.cpp
 bool play_timer(App &app, UINT_PTR id);
 std::wstring play_bar_text(const App &app);

@@ -135,7 +135,11 @@ int App::run(HINSTANCE, int)
 	g_timers.clear();
 	if (!prepare()) return 1;
 	hwnd_ = &g_window;
-	if (!gfx_.init(hwnd_)) return 1;
+	if (!gfx_.init(hwnd_)) {
+		cleanup_temp_dir();
+		hwnd_ = nullptr;
+		return 1;
+	}
 	create_record_box();
 	build_menu();
 

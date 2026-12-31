@@ -6427,6 +6427,23 @@ static void test_temp_dir_broken_link_and_no_acl_volume()
 	}
 }
 
+static void test_learn_bar_cp932()
+{
+	lang::load(src_dir, "ja");
+	auto a = make_app();
+	const auto cmd = engine_command("book deviate2 2 4 export 日本語.txt");
+	CHECK(cmd.has_value());
+	if (!cmd) return;
+	a->learning_ = true;
+	a->learn_keeps_book_ = true;
+	a->learn_cmd_ = *cmd;
+	a->learn_progress_ = L"50%";
+	const std::wstring bar = learn_bar_text(*a, L"0:01");
+	CHECK(bar.find(L"書き出し中：") != std::wstring::npos);
+	CHECK(bar.find(L"日本語.txt") != std::wstring::npos);
+	CHECK(bar.find(L'\ufffd') == std::wstring::npos);
+}
+
 int main(int argc, char **argv)
 {
 	wchar_t exe[MAX_PATH * 4];
@@ -6808,6 +6825,8 @@ int main(int argc, char **argv)
 	test_engine_names();
 	std::printf("%s\n", "test_config_names");
 	test_config_names();
+	std::printf("%s\n", "test_learn_bar_cp932");
+	test_learn_bar_cp932();
 	{
 		std::error_code ec;
 		std::filesystem::remove_all(run_temp, ec);

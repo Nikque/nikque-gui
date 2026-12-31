@@ -1,9 +1,29 @@
-foreach(file IN ITEMS linux/app_linux.cpp mac/app_mac.mm)
+foreach(file IN ITEMS linux/app_linux.cpp mac/app_mac.mm android/app_android.cpp)
     file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/${file}" source)
     if(NOT source MATCHES "if \\(!gfx_\\.init\\(hwnd_\\)\\) [^{]*[{][^}]*cleanup_temp_dir\\(\\);[^}]*return 1;")
         message(SEND_ERROR "${file} で描画の初期化失敗時にも一時フォルダーを片付けること")
     endif()
 endforeach()
+foreach(file IN ITEMS win/gfx_win.cpp linux/gfx_linux.cpp mac/gfx_mac.mm android/gfx_android.cpp)
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/${file}" gfx_src)
+    string(FIND "${gfx_src}" "bool Gfx::save_png(" save_pos)
+    if(save_pos LESS 0)
+        message(SEND_ERROR "${file} に Gfx::save_png が見つからないこと")
+    else()
+        string(SUBSTRING "${gfx_src}" "${save_pos}" -1 save_body)
+        if(NOT save_body MATCHES "bool Gfx::save_png\\([^\n]*\\)[ \t\r\n]*\\{[ \t\r\n]*if \\(!WriteGuard::allows\\(path\\)\\) return false;")
+            message(SEND_ERROR "${file} の Gfx::save_png 先頭で WriteGuard::allows(path) を確認すること")
+        endif()
+    endif()
+endforeach()
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/android/gfx_android.cpp" android_gfx_src)
+if(NOT android_gfx_src MATCHES "#include \"(\\.\\./)?platform\\.h\"")
+    message(SEND_ERROR "android/gfx_android.cpp で platform.h を読み込むこと")
+endif()
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/draw_panel.cpp" panel_src)
+if(panel_src MATCHES "widen\\(app\\.learn_cmd_\\)" OR NOT panel_src MATCHES "engine_text\\(app\\.learn_cmd_\\)")
+    message(SEND_ERROR "draw_panel.cpp では learn_cmd_ の表示に widen ではなく engine_text を使うこと")
+endif()
 foreach(file IN ITEMS posix/files_posix.cpp mac/platform_mac.mm)
     file(READ "${CMAKE_CURRENT_LIST_DIR}/../src/${file}" source)
     if(NOT source MATCHES "lock_before_publish")
@@ -69,4 +89,25 @@ file(READ "${CMAKE_CURRENT_LIST_DIR}/../lang/zh-Hant.txt" lang_hant)
 if(lang_hant MATCHES "err\\.settings_overwrite=[^\n]*日誌" OR
    NOT lang_hant MATCHES "err\\.settings_overwrite=[^\n]*記錄")
     message(SEND_ERROR "zh-Hant.txt の err.settings_overwrite を「記錄」にそろえること")
+endif()
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../lang/zh-Hans.txt" lang_hans)
+if(lang_ja MATCHES "log\\.engine_option_file_skip=[^\n]*読めませんでした" OR
+   lang_en MATCHES "log\\.engine_option_file_skip=[^\n]*or read" OR
+   lang_hans MATCHES "log\\.engine_option_file_skip=[^\n]*无法读取" OR
+   lang_hant MATCHES "log\\.engine_option_file_skip=[^\n]*無法讀取")
+    message(SEND_ERROR "log.engine_option_file_skip はファイルが見つからない場合のみに合わせること")
+endif()
+if(lang_ja MATCHES "err\\.settings_read=[^\n]*見つからない" OR
+   lang_en MATCHES "err\\.settings_read=[^\n]*found or" OR
+   lang_hans MATCHES "err\\.settings_read=[^\n]*找不到" OR
+   lang_hant MATCHES "err\\.settings_read=[^\n]*找不到")
+    message(SEND_ERROR "err.settings_read は見つからない場合と混同しない文言にすること")
+endif()
+if(lang_ja MATCHES "err\\.settings_depth=[^\n]*16 個" OR
+   NOT lang_ja MATCHES "err\\.settings_depth=[^\n]*16 段" OR
+   lang_en MATCHES "err\\.settings_depth=[^\n]*\\(option-file > 16\\)" OR
+   NOT lang_en MATCHES "err\\.settings_depth=[^\n]*nesting[^\n]*16" OR
+   NOT lang_hans MATCHES "err\\.settings_depth=[^\n]*嵌套[^\n]*16 层" OR
+   NOT lang_hant MATCHES "err\\.settings_depth=[^\n]*巢狀[^\n]*16 層")
+    message(SEND_ERROR "err.settings_depth は入れ子 16 段の上限に合わせて 4 言語そろえること")
 endif()
